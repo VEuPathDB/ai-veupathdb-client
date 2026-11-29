@@ -219,7 +219,10 @@ def test_a_recorder_needs_a_signer(tmp_path: Path) -> None:
 
 def test_the_proxys_own_answers_are_never_recorded(tmp_path: Path) -> None:
     addon = _recorder(tmp_path)
-    for made in (control("GET", "health"), control("POST", "begin", {"cassette": CASSETTE})):
+    for made in (
+        control("GET", "health"),
+        control("POST", "begin", {"cassette": CASSETTE}),
+    ):
         addon.request(made)
         addon.response(made)
     elsewhere = flow("GET", "https://example.org/x", b"", AUTH)
