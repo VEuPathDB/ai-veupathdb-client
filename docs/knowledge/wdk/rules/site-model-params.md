@@ -319,9 +319,7 @@ through `derive_binding`, and a stated pattern through `canonical_census_pattern
 is canonical once, when it is stated, so a step write sends the pattern as given. The code
 check is `validate_phyletic_codes`, called before the expansion, so a stated code the tree
 does not carry is a 422 rather than a token that matches nothing (`tests/unit/wdk/test_strategy_api_base.py`,
-`veupathdb-mcp: tests/unit/catalog/test_param_validation_phyletic.py`). The editor
-widget keeps its own copy of the same rule, tested at
-`pathfinder: apps/web/src/features/strategy/editor/widgets/PhyleticProfileParam.test.tsx`.
+`veupathdb-mcp: tests/unit/catalog/test_param_validation_phyletic.py`).
 
 The other half - that the codes written are the ones the vocabulary carries, whatever case
 the proposal used - is asserted rather than left to construction:

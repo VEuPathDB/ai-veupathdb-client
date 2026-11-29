@@ -1,5 +1,14 @@
 # Knowledge log
 
+## 2026-11-29 - 0.9.0b22: each recorded test signs in anew
+
+- A recording proxy signs the test account in at each test's `begin` and returns that
+  test's token, so a recording holds what a new login sends
+  (`decisions/a-wire-replays-what-wdk-answered.md`).
+- Strategist edits no step by hand, so the phyletic rule names no editor copy
+  (`wdk/rules/site-model-params.md`).
+- `veupathdb-py` is 0.9.0b22.
+
 ## 2026-11-28 - 0.9.0b21: a recording proxy takes an upstream
 
 - `serve --upstream <proxy URL>` forwards a recording proxy's requests through that HTTP

@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -147,8 +148,13 @@ class WireAddon:
         hosts: frozenset[str],
         *,
         oauth_url: str = DEFAULT_OAUTH_URL,
+        signer: Callable[[], str] | None = None,
     ) -> None:
+        if mode == "record" and signer is None:
+            msg = "a recording proxy signs each test in anew, so it takes a signer"
+            raise ValueError(msg)
         self.mode = mode
+        self._signer = signer
         self.store = store
         self.hosts = hosts
         self.oauth_host = urlsplit(oauth_url).hostname or ""
@@ -201,13 +207,15 @@ class WireAddon:
                 return _json(404, {"error": f"no wire route {route[0]} {route[1]}"})
 
     def _begin(self, begin: _Begin) -> http.Response:
-        if self.mode == "record":
+        if self._signer is not None:
+            token = self._signer()
+            self._secrets.add(token)
             self._active = begin.cassette
             self._recorded[begin.cassette] = []
             self._writes[begin.cassette] = 0
-        else:
-            self._played_for(begin.cassette).rewind()
-            self._misses[begin.cassette] = []
+            return _json(200, {"cassette": begin.cassette, "token": token})
+        self._played_for(begin.cassette).rewind()
+        self._misses[begin.cassette] = []
         return _json(200, {"cassette": begin.cassette})
 
     def _end(self, end: _End) -> http.Response:

@@ -16,6 +16,10 @@ the `wire` extra (`mitmproxy`, `cryptography`) and runs as
 A recording proxy takes `--upstream <proxy URL>` and forwards every request through that
 HTTP proxy, so a host outside a site's network records through a machine inside it; a
 replaying proxy refuses one.
+A recording proxy signs the test account in again at each test's `begin` (`--login-site`,
+`WDK_TEST_EMAIL`, `WDK_TEST_PASSWORD`) and answers with that test's own token, so each test
+is a new login when it is recorded, as each is a new user when it is replayed: a read a host
+keeps per login, and the session a new login opens, are in every test's recording.
 
 | part | what it holds |
 |---|---|

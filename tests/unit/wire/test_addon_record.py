@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from mitmproxy import http
 from tests.unit.wire._flows import PLASMO, SERVICE, answer, answered_json, control, flow
 
@@ -39,8 +40,26 @@ def _round_trip(
     return made
 
 
-def _recorder(tmp_path: Path) -> WireAddon:
-    addon = WireAddon("record", WireStore(tmp_path), frozenset({PLASMO}))
+class _Signer:
+    def __init__(self) -> None:
+        self.signed: list[str] = []
+
+    def __call__(self) -> str:
+        token = QA_KEY.sign(
+            {
+                "sub": str(REAL_ID),
+                "is_guest": False,
+                "exp": 4102444800 + len(self.signed),
+            }
+        )
+        self.signed.append(token)
+        return token
+
+
+def _recorder(tmp_path: Path, signer: _Signer | None = None) -> WireAddon:
+    addon = WireAddon(
+        "record", WireStore(tmp_path), frozenset({PLASMO}), signer=signer or _Signer()
+    )
     _round_trip(
         addon,
         "GET",
@@ -111,7 +130,9 @@ def test_a_failed_test_is_not_written(tmp_path: Path) -> None:
 
 
 def test_a_recorder_that_never_saw_the_account_writes_nothing(tmp_path: Path) -> None:
-    addon = WireAddon("record", WireStore(tmp_path), frozenset({PLASMO}))
+    addon = WireAddon(
+        "record", WireStore(tmp_path), frozenset({PLASMO}), signer=_Signer()
+    )
     addon.request(control("POST", "begin", {"cassette": CASSETTE}))
     _round_trip(addon, "GET", f"{SERVICE}/users/{REAL_ID}/steps/7", 200, {"id": 7})
     end = control("POST", "end", {"cassette": CASSETTE})
@@ -167,3 +188,30 @@ def test_an_auth_key_header_is_a_secret(tmp_path: Path) -> None:
     response = cassette.exchanges[0].response
     assert response is not None
     assert WireStore(tmp_path).read_body(response) == b'{"echo": "wire-redacted"}'
+
+
+def test_each_test_is_signed_in_anew_and_its_token_is_redacted(tmp_path: Path) -> None:
+    signer = _Signer()
+    addon = _recorder(tmp_path, signer)
+    first = control("POST", "begin", {"cassette": CASSETTE})
+    addon.request(first)
+    token = signer.signed[0]
+    _round_trip(addon, "GET", f"{SERVICE}/x", 200, {"echo": token})
+    addon.request(control("POST", "end", {"cassette": CASSETTE}))
+    second = control("POST", "begin", {"cassette": f"{CASSETTE}-2"})
+    addon.request(second)
+
+    assert answered_json(first) == {"cassette": CASSETTE, "token": token}
+    assert answered_json(second) == {
+        "cassette": f"{CASSETTE}-2",
+        "token": signer.signed[1],
+    }
+    assert signer.signed[0] != signer.signed[1]
+    assert token.encode() not in b"".join(
+        p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()
+    )
+
+
+def test_a_recorder_needs_a_signer(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="signs"):
+        WireAddon("record", WireStore(tmp_path), frozenset({PLASMO}))

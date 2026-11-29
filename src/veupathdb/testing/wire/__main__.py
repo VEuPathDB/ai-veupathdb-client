@@ -15,6 +15,7 @@ from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
 from veupathdb.testing.wire.serve import serve
+from veupathdb.testing.wire.signer import PasswordSigner
 from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk.site_router import load_sites_config
 
@@ -33,6 +34,7 @@ def _parser() -> argparse.ArgumentParser:
     serving.add_argument("--confdir", type=Path, required=True)
     serving.add_argument("--oauth-url", default=DEFAULT_OAUTH_URL)
     serving.add_argument("--upstream", default=None)
+    serving.add_argument("--login-site", default="plasmodb")
     refreshing = commands.add_parser("refresh")
     refreshing.add_argument("wire", type=Path)
     refreshing.add_argument("--sites", type=Path, required=True)
@@ -62,6 +64,26 @@ async def _refresh(args: argparse.Namespace, email: str, password: str) -> int:
     return 1 if result.errors else 0
 
 
+def _account() -> tuple[str, str]:
+    email = os.environ.get("WDK_TEST_EMAIL", "")
+    password = os.environ.get("WDK_TEST_PASSWORD", "")
+    if not email or not password:
+        msg = "export WDK_TEST_EMAIL and WDK_TEST_PASSWORD to record or refresh"
+        raise SystemExit(msg)
+    return email, password
+
+
+def _signer(args: argparse.Namespace) -> PasswordSigner | None:
+    if args.mode != "record":
+        return None
+    email, password = _account()
+    service = load_sites_config(str(args.sites)).sites[args.login_site].base_url
+    client = httpx.Client(
+        timeout=_TIMEOUT_SECONDS, headers=user_agent_header(), proxy=args.upstream
+    )
+    return PasswordSigner(service, email, password, client)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
     match args.command:
@@ -71,6 +93,7 @@ def main(argv: list[str] | None = None) -> None:
                 WireStore(args.wire),
                 site_hosts(args.sites),
                 oauth_url=args.oauth_url,
+                signer=_signer(args),
             )
             serve(
                 addon,
@@ -80,11 +103,7 @@ def main(argv: list[str] | None = None) -> None:
                 upstream=args.upstream,
             )
         case "refresh":
-            email = os.environ.get("WDK_TEST_EMAIL", "")
-            password = os.environ.get("WDK_TEST_PASSWORD", "")
-            if not email or not password:
-                msg = "export WDK_TEST_EMAIL and WDK_TEST_PASSWORD to refresh"
-                raise SystemExit(msg)
+            email, password = _account()
             code = asyncio.run(_refresh(args, email, password))
             if code:
                 raise SystemExit(code)

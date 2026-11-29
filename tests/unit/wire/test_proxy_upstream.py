@@ -56,7 +56,12 @@ def upstream() -> Iterator[str]:
 @pytest.fixture
 def recording_proxy(tmp_path: Path, upstream: str) -> Iterator[str]:
     port = _free_port()
-    addon = WireAddon("record", WireStore(tmp_path / "wire"), site_hosts(QA_SITES_FILE))
+    addon = WireAddon(
+        "record",
+        WireStore(tmp_path / "wire"),
+        site_hosts(QA_SITES_FILE),
+        signer=lambda: "unused",
+    )
     held: list[tuple[asyncio.AbstractEventLoop, DumpMaster]] = []
 
     async def run() -> None:

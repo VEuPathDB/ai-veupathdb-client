@@ -54,3 +54,21 @@ def test_serve_hands_the_upstream_to_the_proxy(tmp_path: Path) -> None:
                 "--upstream=http://127.0.0.1:1",
             ]
         )
+
+
+def test_a_recording_proxy_needs_the_account_in_the_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WDK_TEST_EMAIL", raising=False)
+    monkeypatch.delenv("WDK_TEST_PASSWORD", raising=False)
+    with pytest.raises(SystemExit, match="WDK_TEST_EMAIL"):
+        main(
+            [
+                "serve",
+                "--mode=record",
+                f"--wire={tmp_path}",
+                f"--sites={QA_SITES_FILE}",
+                "--host=127.0.0.1",
+                f"--confdir={tmp_path / 'ca'}",
+            ]
+        )
