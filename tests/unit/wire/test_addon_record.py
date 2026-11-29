@@ -215,3 +215,21 @@ def test_each_test_is_signed_in_anew_and_its_token_is_redacted(tmp_path: Path) -
 def test_a_recorder_needs_a_signer(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="signs"):
         WireAddon("record", WireStore(tmp_path), frozenset({PLASMO}))
+
+
+def test_the_proxys_own_answers_are_never_recorded(tmp_path: Path) -> None:
+    addon = _recorder(tmp_path)
+    for made in (control("GET", "health"), control("POST", "begin", {"cassette": CASSETTE})):
+        addon.request(made)
+        addon.response(made)
+    elsewhere = flow("GET", "https://example.org/x", b"", AUTH)
+    addon.request(elsewhere)
+    addon.response(elsewhere)
+    end = control("POST", "end", {"cassette": CASSETTE})
+    addon.request(end)
+    addon.response(end)
+    addon.request(control("POST", "finish"))
+
+    stack = WireStore(tmp_path).read_cassette(STACK)
+    assert stack is not None
+    assert {exchange.host for exchange in stack.exchanges} == {PLASMO}

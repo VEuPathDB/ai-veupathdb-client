@@ -187,7 +187,11 @@ class WireAddon:
         flow.response = self._answer(flow)
 
     def response(self, flow: http.HTTPFlow) -> None:
-        if self.mode == "record" and flow.response is not None:
+        if (
+            self.mode == "record"
+            and flow.response is not None
+            and flow.request.pretty_host in self.hosts
+        ):
             self._record(flow, flow.response)
 
     def _control(self, request: http.Request) -> http.Response:

@@ -7,6 +7,8 @@
   (`decisions/a-wire-replays-what-wdk-answered.md`).
 - Strategist edits no step by hand, so the phyletic rule names no editor copy
   (`wdk/rules/site-model-params.md`).
+- A recording holds only the sites' own exchanges: the proxy's control answers and the
+  hosts it refuses are never written.
 - `veupathdb-py` is 0.9.0b22.
 
 ## 2026-11-28 - 0.9.0b21: a recording proxy takes an upstream
