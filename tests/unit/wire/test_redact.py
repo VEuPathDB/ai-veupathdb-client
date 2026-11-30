@@ -190,3 +190,30 @@ def test_a_watched_secret_is_refused_but_not_redacted() -> None:
 
     assert guard.body(body) == b'{"a": "wire-redacted", "b": "opaque-token-value"}'
     assert guard.leaks(b'{"b": "Opaque-Token-Value"}') == ["secret"]
+
+
+def test_a_field_that_ends_in_authorization_is_kept() -> None:
+    body = (
+        b'{"perDataset":{"DS_1":{"actionAuthorization":{"studyMetadata":true}}},"n":1}'
+    )
+
+    assert REDACTOR.body(body) == body
+
+
+def test_an_authorization_object_keeps_the_body_after_it() -> None:
+    body = b'{"authorization":{"studyMetadata":true},"after":1}'
+
+    redacted = REDACTOR.body(body)
+
+    assert redacted.endswith(b',"after":1}')
+
+
+def test_an_authorization_value_or_header_is_still_redacted() -> None:
+    assert (
+        REDACTOR.body(b'{"Authorization": "opaque-token-value"}')
+        == b'{"Authorization": "wire-redacted"}'
+    )
+    assert (
+        REDACTOR.body(b"Authorization: Bearer opaque-token-value\r\nX: 1")
+        == b'Authorization: "wire-redacted"\r\nX: 1'
+    )

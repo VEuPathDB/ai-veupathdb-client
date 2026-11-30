@@ -128,7 +128,7 @@ async def test_a_refreshed_cassette_replays_with_the_new_ids(tmp_path: Path) -> 
         f"{FAKE_STEPS}/5001",
     ]
     assert refreshed.header.builds == {HOST: 70}
-    played = Played(refreshed)
+    played = Played(refreshed, {})
     created = played.take(refreshed.exchanges[0].key(), write=True)
     assert created is not None
     assert created.response is not None

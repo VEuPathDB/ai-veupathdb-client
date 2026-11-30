@@ -285,3 +285,123 @@ def test_the_jwks_is_answered_on_the_configured_oauth_host(store: WireStore) -> 
     keys = answered_json(made)
     assert isinstance(keys, dict)
     assert [key["kty"] for key in keys["keys"]] == ["EC"]
+
+
+def test_a_site_definition_another_test_recorded_is_answered(store: WireStore) -> None:
+    path = f"{SERVICE}/record-types/gene"
+    _recorded(
+        store,
+        "feature@plasmodb/b.spec.ts/other-1",
+        (_exchange(0, "GET", path), b'{"urlSegment": "gene"}'),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "GET", path)
+
+    assert answer(made).status_code == 200
+    assert answered_json(made) == {"urlSegment": "gene"}
+
+
+def test_a_session_page_the_stack_recorded_is_answered(store: WireStore) -> None:
+    path = "/plasmo.qa/app"
+    _recorded(
+        store,
+        STACK,
+        (
+            _exchange(0, "GET", path, credential="none", content_type="text/html"),
+            b"<html></html>",
+        ),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "GET", path)
+
+    assert answer(made).status_code == 200
+
+
+def test_an_account_read_another_test_recorded_is_still_refused(
+    store: WireStore,
+) -> None:
+    _recorded(
+        store,
+        "feature@plasmodb/b.spec.ts/other-1",
+        (_exchange(0, "GET", f"{STEPS}/7"), b'{"id": 7}'),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "GET", f"{STEPS}/7")
+
+    assert answer(made).status_code == 418
+
+
+def test_a_search_count_another_test_recorded_is_answered(store: WireStore) -> None:
+    path = f"{SERVICE}/record-types/transcript/searches/GenesByTaxon/reports/standard"
+    sent = '{"searchConfig": {"parameters": {"organism": "[\\"Plasmodium falciparum 3D7\\"]"}}}'
+    _recorded(
+        store,
+        "feature@plasmodb/b.spec.ts/other-1",
+        (_exchange(0, "POST", path, sent), b'{"meta": {"totalCount": 5720}}'),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "POST", path, sent.encode())
+
+    assert answered_json(made) == {"meta": {"totalCount": 5720}}
+
+
+def test_a_tree_that_swaps_two_identical_steps_is_the_recorded_tree(
+    store: WireStore,
+) -> None:
+    created = '{"searchName": "GenesByGoTerm", "searchConfig": {"parameters": {}}}'
+    strategies = f"{SERVICE}/users/{FAKE_USER_ID}/strategies"
+    recorded_tree = '{"stepTree": {"stepId": 30, "primaryInput": {"stepId": 11}, "secondaryInput": {"stepId": 12}}}'
+    swapped_tree = '{"stepTree": {"stepId": 30, "primaryInput": {"stepId": 12}, "secondaryInput": {"stepId": 11}}}'
+    _recorded(
+        store,
+        CASSETTE,
+        (_exchange(0, "POST", STEPS, created), b'{"id": 11}'),
+        (_exchange(1, "POST", STEPS, created, epoch=1), b'{"id": 12}'),
+        (_exchange(2, "POST", strategies, recorded_tree, epoch=2), b'{"id": 40}'),
+    )
+    addon = _replay(store)
+
+    _send(addon, "POST", STEPS, created.encode())
+    _send(addon, "POST", STEPS, created.encode())
+    made = _send(addon, "POST", strategies, swapped_tree.encode())
+
+    assert answered_json(made) == {"id": 40}
+
+
+def test_a_tree_of_other_steps_is_still_a_miss(store: WireStore) -> None:
+    strategies = f"{SERVICE}/users/{FAKE_USER_ID}/strategies"
+    _recorded(
+        store,
+        CASSETTE,
+        (_exchange(0, "POST", STEPS, '{"searchName": "GenesByGoTerm"}'), b'{"id": 11}'),
+        (
+            _exchange(1, "POST", STEPS, '{"searchName": "GenesByTaxon"}', epoch=1),
+            b'{"id": 12}',
+        ),
+        (
+            _exchange(
+                2,
+                "POST",
+                strategies,
+                '{"stepTree": {"stepId": 11, "primaryInput": {"stepId": 12}}}',
+                epoch=2,
+            ),
+            b'{"id": 40}',
+        ),
+    )
+    addon = _replay(store)
+
+    _send(addon, "POST", STEPS, b'{"searchName": "GenesByGoTerm"}')
+    _send(addon, "POST", STEPS, b'{"searchName": "GenesByTaxon"}')
+    made = _send(
+        addon,
+        "POST",
+        strategies,
+        b'{"stepTree": {"stepId": 12, "primaryInput": {"stepId": 11}}}',
+    )
+
+    assert answer(made).status_code == 418

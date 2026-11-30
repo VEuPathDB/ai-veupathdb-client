@@ -18,7 +18,8 @@ REDACTED = "wire-redacted"
 
 _JWT = re.compile(rb"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
 _AUTHORIZATION = re.compile(
-    rb"(?i)(authorization[\"']?\s*:\s*)(?:\"[^\"]*\"|'[^']*'|[^\r\n]*)"
+    rb"(?i)((?<![A-Za-z0-9_])authorization[\"']?\s*:\s*)"
+    rb"(?:\"[^\"]*\"|'[^']*'|[^\r\n{\[\s][^\r\n]*)"
 )
 _COOKIE_HEADER = re.compile(
     rb"(?i)((?:set-)?cookie[\"']?\s*[:=]\s*[\"']?)([^\"'\r\n]*)"

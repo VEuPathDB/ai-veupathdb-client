@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from veupathdb.json_types import JSONValue
-from veupathdb.testing.wire.key import canonical_body
+from veupathdb.testing.wire.key import canonical_body, exchange_key
 from veupathdb.testing.wire.models import Cassette, Exchange
 
 MissReason = Literal["unrecorded", "used-up", "host", "no-cassette"]
@@ -26,14 +28,75 @@ class Miss(BaseModel):
     differences: list[str] = Field(default_factory=list)
 
 
+_STEP_ID_KEYS = frozenset({"stepId", "rootStepId"})
+_STEP_IN_PATH = re.compile(r"(/steps/)(\d+)")
+
+
+def _step_sign(item: JSONValue, signs: Mapping[int, str]) -> JSONValue:
+    match item:
+        case int() if item in signs:
+            return signs[item]
+        case _:
+            return item
+
+
+def _signed(value: JSONValue, signs: Mapping[int, str]) -> JSONValue:
+    match value:
+        case dict():
+            return {
+                key: _step_sign(item, signs)
+                if key in _STEP_ID_KEYS
+                else _signed(item, signs)
+                for key, item in value.items()
+            }
+        case list():
+            return [_signed(item, signs) for item in value]
+        case _:
+            return value
+
+
+def signed_key(exchange: Exchange, signs: Mapping[int, str]) -> str:
+    return sent_key(
+        exchange.host,
+        exchange.method,
+        exchange.path,
+        exchange.query,
+        exchange.request_bytes(),
+        signs,
+    )
+
+
+def sent_key(
+    host: str,
+    method: str,
+    path: str,
+    query: list[tuple[str, str]],
+    body: bytes,
+    signs: Mapping[int, str],
+) -> str:
+    path = _STEP_IN_PATH.sub(
+        lambda m: m.group(1) + signs.get(int(m.group(2)), m.group(2)), path
+    )
+    try:
+        parsed: JSONValue = json.loads(body) if body else None
+    except ValueError:
+        return exchange_key(host, method, path, query, body)
+    if parsed is None:
+        return exchange_key(host, method, path, query, body)
+    return exchange_key(
+        host, method, path, query, json.dumps(_signed(parsed, signs)).encode()
+    )
+
+
 class Played:
-    def __init__(self, cassette: Cassette) -> None:
+    def __init__(self, cassette: Cassette, signs: Mapping[int, str]) -> None:
         self.cassette = cassette
+        self.signs = signs
         self._writes: dict[str, list[Exchange]] = defaultdict(list)
         self._reads: dict[str, list[Exchange]] = defaultdict(list)
         for exchange in sorted(cassette.exchanges, key=lambda e: e.seq):
             held = self._writes if exchange.is_write() else self._reads
-            held[exchange.key()].append(exchange)
+            held[signed_key(exchange, signs)].append(exchange)
         self.epoch = 0
         self._written: dict[str, int] = {}
         self._read: dict[tuple[str, int], int] = {}

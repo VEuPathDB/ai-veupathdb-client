@@ -5,6 +5,7 @@ import json
 import re
 
 from veupathdb.json_types import JSONValue
+from veupathdb.wdk.held_reads import held_read
 
 FAKE_USER_ID = 900000001
 
@@ -49,3 +50,15 @@ def exchange_key(
     canonical_query = "&".join(f"{name}={value}" for name, value in sorted(query))
     digest = hashlib.sha256(canonical_body(body).encode()).hexdigest()
     return f"{host.lower()}|{method.upper()}|{path}|{canonical_query}|{digest}"
+
+
+def answers_every_test(method: str, path: str) -> bool:
+    if method == "GET" and path.endswith("/app"):
+        return True
+    before, service, rest = path.partition("/service")
+    if not service or not before:
+        return False
+    if method == "GET" and rest in {"", "/"}:
+        return True
+    read = held_read(method, rest)
+    return read is not None and read.kept in {"definition", "site"}

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from veupathdb.json_types import JSONObject
 from veupathdb.settings import DEFAULT_OAUTH_URL
 from veupathdb.testing.guest import HERMETIC_GUEST_TOKEN
-from veupathdb.testing.wire.key import FAKE_USER_ID, exchange_key
+from veupathdb.testing.wire.key import FAKE_USER_ID, answers_every_test, exchange_key
 from veupathdb.testing.wire.models import (
     STACK,
     Cassette,
@@ -43,6 +43,7 @@ from veupathdb.testing.wire.replay import (
     Played,
     nearest_difference,
     render_misses,
+    sent_key,
 )
 from veupathdb.testing.wire.signing import SigningKey, token_claims
 from veupathdb.testing.wire.stack import merge_stack
@@ -140,6 +141,18 @@ def _query(request: http.Request) -> list[tuple[str, str]]:
     return [(str(k), str(v)) for k, v in request.query.items(multi=True)]
 
 
+_CREATED_STEP = re.compile(r"/users/[^/]+/steps$")
+
+
+class _Created(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int | None = None
+
+
+_CREATED = TypeAdapter(_Created)
+
+
 class WireAddon:
     def __init__(
         self,
@@ -160,6 +173,7 @@ class WireAddon:
         self.oauth_host = urlsplit(oauth_url).hostname or ""
         self.key = SigningKey.generate()
         self._played: dict[str, Played] = {}
+        self._every_test: dict[str, Exchange] | None = None
         self._misses: dict[str, list[Miss]] = {}
         self._stack_misses: list[Miss] = []
         self._active: str | None = None
@@ -266,8 +280,31 @@ class WireAddon:
             recorded = self.store.read_cassette(cassette) or Cassette(
                 header=CassetteHeader(cassette=cassette, recorded_at=datetime.now(UTC))
             )
-            played = self._played[cassette] = Played(recorded)
+            played = self._played[cassette] = Played(recorded, self._signs(recorded))
         return played
+
+    def _signs(self, recorded: Cassette) -> dict[int, str]:
+        signs: dict[int, str] = {}
+        for exchange in recorded.exchanges:
+            if exchange.method != "POST" or not _CREATED_STEP.search(exchange.path):
+                continue
+            if exchange.response is None:
+                continue
+            created = _CREATED.validate_json(self.store.read_body(exchange.response))
+            if created.id is not None:
+                digest = hashlib.sha256(exchange.key().encode()).hexdigest()[:12]
+                signs[created.id] = f"step-{digest}"
+        return signs
+
+    def _site_reads(self) -> dict[str, Exchange]:
+        if self._every_test is None:
+            self._every_test = {
+                exchange.key(): exchange
+                for cassette in self.store.cassettes()
+                for exchange in cassette.exchanges
+                if answers_every_test(exchange.method, exchange.path)
+            }
+        return self._every_test
 
     def _refuse(
         self, flow: http.HTTPFlow, cassette: str, reason: MissReason, misses: list[Miss]
@@ -331,12 +368,23 @@ class WireAddon:
             request.content or b"",
             flags=re.IGNORECASE,
         )
-        key = exchange_key(
-            request.pretty_host, request.method, path, _query(request), body
+        played = self._played_for(cassette)
+        key = sent_key(
+            request.pretty_host,
+            request.method,
+            path,
+            _query(request),
+            body,
+            played.signs,
         )
         write = changes_user_state(request.method, path)
-        played = self._played_for(cassette)
         exchange = played.take(key, write=write)
+        if exchange is None and answers_every_test(request.method, path):
+            exchange = self._site_reads().get(
+                exchange_key(
+                    request.pretty_host, request.method, path, _query(request), body
+                )
+            )
         misses = (
             self._stack_misses
             if cassette == STACK

@@ -34,7 +34,7 @@ def _exchange(
 
 def _played(*exchanges: Exchange) -> Played:
     header = CassetteHeader(cassette=CASSETTE, recorded_at=datetime.now(UTC))
-    return Played(Cassette(header=header, exchanges=list(exchanges)))
+    return Played(Cassette(header=header, exchanges=list(exchanges)), {})
 
 
 def test_a_write_takes_its_recordings_in_order_and_raises_the_epoch() -> None:

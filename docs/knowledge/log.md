@@ -1,5 +1,17 @@
 # Knowledge log
 
+## 2026-11-30 - 0.9.0b26: a replay is the same in every order
+
+- Replay keys a step id as the request that created it, so a tree whose two identical
+  steps finished in the other order is the recorded tree.
+- A read every user is answered alike (a definition, a search's context, refresh or
+  report, the service root, the `/app` page) is answered from any recording of it when
+  the test's own recording lacks it, so a process cache or a background job that sent it
+  in another test no longer misses.
+- The redactor no longer reads EDA's `actionAuthorization` as a credential, and no longer
+  swallows the rest of a body after an `authorization` key whose value is an object.
+- `veupathdb-py` is 0.9.0b26.
+
 ## 2026-11-30 - 0.9.0b25: the OrthoMCL recordings are release 9
 
 - QA OrthoMCL serves release 9: a core group is `OG9r1_0000001`, a residual group
