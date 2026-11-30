@@ -6,6 +6,7 @@ spends the deployment's whole daily budget. This client cannot ask.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -220,14 +221,17 @@ class TestTheRecordedGeneWithExperimentsOutstanding:
         needs_qa_recording("wdk/ai_expression_experiments_incomplete.json"),
         reason=NEEDS_QA_RECORDING,
     )
-    async def test_every_experiment_of_it_reads_expired(
+    async def test_its_experiments_read_expired_or_missing(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         gene = await self._gene(monkeypatch)
 
         assert gene is not None
         assert len(gene.experiment_status) == 41
-        assert set(gene.experiment_status.values()) == {AiExpressionStatus.EXPIRED}
+        assert Counter(gene.experiment_status.values()) == {
+            AiExpressionStatus.EXPIRED: 40,
+            AiExpressionStatus.MISSING: 1,
+        }
 
     @pytest.mark.skipif(
         needs_qa_recording("wdk/ai_expression_experiments_incomplete.json"),

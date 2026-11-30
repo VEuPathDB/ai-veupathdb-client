@@ -5,7 +5,7 @@
     "url": "https://qa.plasmodb.org/plasmo.qa/service/record-types/transcript/searches/GenesByExonCount?expandParams=true",
     "status": 200,
     "content_type": "application/json",
-    "recorded_at": "2026-10-17",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-PARAM-003"
   },
   "body": {
@@ -608,6 +608,20 @@
                             "data": {
                               "display": "Plasmodium ovale curtisi GH01",
                               "term": "Plasmodium ovale curtisi GH01"
+                            },
+                            "children": []
+                          },
+                          {
+                            "data": {
+                              "display": "Plasmodium ovale curtisi Poc221",
+                              "term": "Plasmodium ovale curtisi Poc221"
+                            },
+                            "children": []
+                          },
+                          {
+                            "data": {
+                              "display": "Plasmodium ovale wallikeri Pow222",
+                              "term": "Plasmodium ovale wallikeri Pow222"
                             },
                             "children": []
                           },

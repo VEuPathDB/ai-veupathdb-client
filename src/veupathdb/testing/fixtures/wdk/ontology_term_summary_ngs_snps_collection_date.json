@@ -5,7 +5,7 @@
     "url": "https://qa.plasmodb.org/plasmo.qa/service/record-types/transcript/searches/GenesByNgsSnps/variation_sample_meta/ontology-term-summary",
     "status": 200,
     "content_type": "application/json",
-    "recorded_at": "2026-11-21",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-PARAM-018"
   },
   "body": {

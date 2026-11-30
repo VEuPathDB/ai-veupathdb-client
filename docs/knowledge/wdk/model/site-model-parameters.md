@@ -352,7 +352,7 @@ string in the grammar the search's own description states. Read on qa.orthomcl.o
 
 The codes are not on the search. They are on the helper record of `helper/ByDefault`, in
 two tables: `RootTaxons` holds the 48 clades (`taxon_abbrev`, uppercase, with `ALL` as the
-root) and `Taxons` holds the 857 genomes (`three_letter_abbrev`, four lowercase letters
+root) and `Taxons` holds the 888 genomes (`three_letter_abbrev`, four lowercase letters
 despite the name). Every row names its parent by `orthomcl_clade_id`, and a genome row
 repeats once for each clade above it, under `taxon_group`. `ortho_taxonomy_of` reads both
 into the same `PhyleticTree` the genomics-site maps produce, so a code lookup and a code

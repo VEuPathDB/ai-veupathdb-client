@@ -76,16 +76,16 @@ def _labelled(tree: PhyleticTree, prefix: str) -> list[str]:
 @pytest.mark.parametrize(
     ("code", "genomes"),
     [
-        ("ALL", 857),
-        ("EUKA", 783),
+        ("ALL", 888),
+        ("EUKA", 814),
         ("OEUK", 53),
         ("VIRI", 14),
         ("BACI", 0),
-        ("APIC", 139),
-        ("ACON", 80),
-        ("HAEM", 63),
+        ("APIC", 142),
+        ("ACON", 82),
+        ("HAEM", 65),
         ("PIRO", 17),
-        ("COCC", 56),
+        ("COCC", 57),
         ("CRYP", 1),
         ("MAMM", 18),
         ("ARCH", 27),
@@ -108,7 +108,7 @@ def test_the_plasmodium_genomes_group_into_23_species() -> None:
     tree = _recorded_tree()
     codes = _labelled(tree, "Plasmodium ")
     sizes = {g.species: len(g.genomes) for g in tree.species_groups(codes)}
-    assert len(codes) == 61
+    assert len(codes) == 63
     assert len(sizes) == 23
     assert sizes["Plasmodium falciparum"] == 20
     assert (
@@ -116,16 +116,16 @@ def test_the_plasmodium_genomes_group_into_23_species() -> None:
         sizes["Plasmodium vivax"],
         sizes["Plasmodium knowlesi"],
     ) == (7, 4, 3)
-    assert sizes["Plasmodium ovale"] == 2
+    assert sizes["Plasmodium ovale"] == 4
     assert sum(1 for n in sizes.values() if n == 1) == 13
 
 
-def test_the_cryptosporidium_genomes_group_into_12_species() -> None:
+def test_the_cryptosporidium_genomes_group_into_13_species() -> None:
     tree = _recorded_tree()
     codes = _labelled(tree, "Cryptosporidium ")
     sizes = {g.species: len(g.genomes) for g in tree.species_groups(codes)}
-    assert len(codes) == 18
-    assert len(sizes) == 12
+    assert len(codes) == 19
+    assert len(sizes) == 13
     assert sizes["Cryptosporidium sp. 43IA8"] == 1
     assert sizes["Cryptosporidium sp. chipmunk"] == 1
 
@@ -148,12 +148,13 @@ def test_toxoplasma_is_one_species_of_15_genomes() -> None:
 def test_a_unit_over_strains_names_its_genomes_and_species() -> None:
     tree = _recorded_tree()
     text = PhyleticExpression.parse(
-        f"{'+'.join(_labelled(tree, 'Plasmodium '))}=61T"
+        f"{'+'.join(_labelled(tree, 'Plasmodium '))}=63T"
     ).describe(tree)
-    assert text.startswith("exactly 61 genomes of these 61: ")
+    assert text.startswith("exactly 63 genomes of these 63: ")
     assert (
-        "(61 genomes of 23 species; Plasmodium falciparum 20, Plasmodium vinckei 7, "
-        "Plasmodium vivax 4, Plasmodium yoelii 4, Plasmodium knowlesi 3, " in text
+        "(63 genomes of 23 species; Plasmodium falciparum 20, Plasmodium vinckei 7, "
+        "Plasmodium ovale 4, Plasmodium vivax 4, Plasmodium yoelii 4, "
+        "Plasmodium knowlesi 3, " in text
     )
 
 
@@ -189,25 +190,25 @@ def test_a_unit_over_an_empty_clade_with_a_count_of_zero_is_refused() -> None:
 
 def test_both_measured_groups_hold_one_protein_in_every_apicomplexan_genome() -> None:
     tree, groups = _recorded_tree(), _groups()
-    single = PhyleticExpression.parse("APIC=139T AND APIC=139")
-    assert single.holds_for(groups["OG8_0031041"], tree)
-    assert single.holds_for(groups["OG8_0003303"], tree)
+    single = PhyleticExpression.parse("APIC=142T AND APIC=142")
+    assert single.holds_for(groups["OG9r1_0035286"], tree)
+    assert single.holds_for(groups["OG9r1_0005954"], tree)
 
 
 def test_a_genome_count_counts_genomes_and_a_bare_count_sums_proteins() -> None:
-    tree, proteins = _recorded_tree(), _groups()["OG8_0003303"]
-    assert (len(proteins), sum(proteins.values())) == (736, 1068)
-    assert PhyleticExpression.parse("ALL=736T AND ALL=1068").holds_for(proteins, tree)
-    assert not PhyleticExpression.parse("ALL=736T AND ALL=736").holds_for(
+    tree, proteins = _recorded_tree(), _groups()["OG9r1_0005954"]
+    assert (len(proteins), sum(proteins.values())) == (767, 1103)
+    assert PhyleticExpression.parse("ALL=767T AND ALL=1103").holds_for(proteins, tree)
+    assert not PhyleticExpression.parse("ALL=767T AND ALL=767").holds_for(
         proteins, tree
     )
-    assert not PhyleticExpression.parse("ALL>=1069").holds_for(proteins, tree)
+    assert not PhyleticExpression.parse("ALL>=1104").holds_for(proteins, tree)
 
 
 def test_or_holds_when_one_term_holds() -> None:
-    tree, proteins = _recorded_tree(), _groups()["OG8_0031041"]
-    assert PhyleticExpression.parse("APIC=0T OR APIC=139").holds_for(proteins, tree)
-    assert not PhyleticExpression.parse("APIC=0T OR APIC>139").holds_for(proteins, tree)
+    tree, proteins = _recorded_tree(), _groups()["OG9r1_0035286"]
+    assert PhyleticExpression.parse("APIC=0T OR APIC=142").holds_for(proteins, tree)
+    assert not PhyleticExpression.parse("APIC=0T OR APIC>142").holds_for(proteins, tree)
 
 
 _ABSENT = "orthomcl_groups_absent_from_a_panel"
@@ -235,11 +236,11 @@ def test_the_groups_of_a_grouped_expression_meet_its_site_reading_only() -> None
     tree, groups, asked = _recorded_tree(), _groups(_GROUPED), _asked(_GROUPED)
 
     assert sorted(groups) == [
-        "OG8_0000000",
-        "OG8_0000002",
-        "OG8_0000004",
-        "OG8_0000005",
-        "OG8_0000006",
+        "OG9r1_0000000",
+        "OG9r1_0000004",
+        "OG9r1_0000005",
+        "OG9r1_0000006",
+        "OG9r1_0000008",
     ]
     assert all(asked.holds_for(proteins, tree) for proteins in groups.values())
     assert not any(asked.root.holds_for(proteins, tree) for proteins in groups.values())
@@ -262,9 +263,10 @@ def test_a_two_genome_comparison_holds_on_the_recorded_groups() -> None:
     tree, asked = _recorded_tree(), _asked(_MORE)
     more, equal = _groups(_MORE), _groups(_EQUAL)
 
-    assert sorted(more) == ["OG8_0000003", "OG8_0000011", "OG8_0000016"]
+    assert sorted(more) == ["OG9r1_0000005", "OG9r1_0000006", "OG9r1_0000010"]
     assert all(asked.holds_for(proteins, tree) for proteins in more.values())
-    assert "pfal" not in more["OG8_0000016"]
-    assert (equal["OG8_0000001"]["pfal"], equal["OG8_0000001"]["tgon"]) == (1, 1)
-    assert not asked.holds_for(equal["OG8_0000001"], tree)
-    assert _asked(_EQUAL).holds_for(equal["OG8_0000001"], tree)
+    assert "pfal" not in more["OG9r1_0000005"]
+    assert (more["OG9r1_0000010"]["pfal"], more["OG9r1_0000010"]["tgon"]) == (14, 23)
+    assert (equal["OG9r1_0000001"]["pfal"], equal["OG9r1_0000001"]["tgon"]) == (1, 1)
+    assert not asked.holds_for(equal["OG9r1_0000001"], tree)
+    assert _asked(_EQUAL).holds_for(equal["OG9r1_0000001"], tree)

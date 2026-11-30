@@ -494,7 +494,7 @@ FIXTURES: tuple[FixtureRequest, ...] = (
         path="/record-types/sequence/searches/ByAccession/reports/abbreviation-wordCloud",
         method="POST",
         body={
-            "searchConfig": {"parameters": {"accession": "OG8_0031041"}},
+            "searchConfig": {"parameters": {"accession": "OG9r1_0035286"}},
             "reportConfig": {},
         },
         reads="WDK-ANS-011",
@@ -505,7 +505,7 @@ FIXTURES: tuple[FixtureRequest, ...] = (
         path="/record-types/sequence/searches/ByAccession/reports/taxon_name-wordCloud",
         method="POST",
         body={
-            "searchConfig": {"parameters": {"accession": "OG8_0031041"}},
+            "searchConfig": {"parameters": {"accession": "OG9r1_0035286"}},
             "reportConfig": {},
         },
         reads="WDK-ANS-011",
@@ -517,7 +517,7 @@ FIXTURES: tuple[FixtureRequest, ...] = (
         method="POST",
         body={
             "searchConfig": {
-                "parameters": {"phyletic_expression": "APIC=139T AND APIC=139"}
+                "parameters": {"phyletic_expression": "APIC=142T AND APIC=142"}
             },
             "reportConfig": {
                 "attributes": [

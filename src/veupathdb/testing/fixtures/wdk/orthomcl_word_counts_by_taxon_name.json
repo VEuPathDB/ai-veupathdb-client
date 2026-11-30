@@ -5,13 +5,13 @@
     "url": "https://qa.orthomcl.org/orthomcl.qa/service/record-types/sequence/searches/ByAccession/reports/taxon_name-wordCloud",
     "status": 200,
     "content_type": "text/plain",
-    "recorded_at": "2026-10-21",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-ANS-011"
   },
   "body": {
     "tags": [
       {
-        "count": 61,
+        "count": 63,
         "word": "Plasmodium"
       },
       {
@@ -23,7 +23,7 @@
         "word": "falciparum"
       },
       {
-        "count": 18,
+        "count": 19,
         "word": "Cryptosporidium"
       },
       {
@@ -79,6 +79,10 @@
         "word": "hominis"
       },
       {
+        "count": 4,
+        "word": "ovale"
+      },
+      {
         "count": 3,
         "word": "IOWA"
       },
@@ -120,6 +124,10 @@
       },
       {
         "count": 2,
+        "word": "curtisi"
+      },
+      {
+        "count": 2,
         "word": "Cyclospora"
       },
       {
@@ -156,10 +164,6 @@
       },
       {
         "count": 2,
-        "word": "ovale"
-      },
-      {
-        "count": 2,
         "word": "petteri"
       },
       {
@@ -177,6 +181,10 @@
       {
         "count": 2,
         "word": "tenella"
+      },
+      {
+        "count": 2,
+        "word": "wallikeri"
       },
       {
         "count": 2,
@@ -349,10 +357,6 @@
       {
         "count": 1,
         "word": "Creek"
-      },
-      {
-        "count": 1,
-        "word": "curtisi"
       },
       {
         "count": 1,
@@ -640,6 +644,14 @@
       },
       {
         "count": 1,
+        "word": "Poc221"
+      },
+      {
+        "count": 1,
+        "word": "Pow222"
+      },
+      {
+        "count": 1,
         "word": "PowCR01"
       },
       {
@@ -812,10 +824,6 @@
       },
       {
         "count": 1,
-        "word": "wallikeri"
-      },
-      {
-        "count": 1,
         "word": "Weybridge"
       },
       {
@@ -825,6 +833,10 @@
       {
         "count": 1,
         "word": "Winnie"
+      },
+      {
+        "count": 1,
+        "word": "xiaoi"
       }
     ]
   }

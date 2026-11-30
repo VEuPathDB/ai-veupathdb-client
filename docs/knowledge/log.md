@@ -1,5 +1,18 @@
 # Knowledge log
 
+## 2026-11-30 - 0.9.0b25: the OrthoMCL recordings are release 9
+
+- QA OrthoMCL serves release 9: a core group is `OG9r1_0000001`, a residual group
+  `OGR9r1_0518001`, and the taxonomy holds 888 genomes under the same 48 clades, 142 of
+  them under `APIC`. The eight OrthoMCL fixtures are recorded again; the taxon counts ask
+  `APIC=142T AND APIC=142`, so both of its groups still hold one protein in every
+  apicomplexan genome, and the word counts read the group of 142 (`OG9r1_0035286`).
+- The other fixtures are recorded again on the QA build 72 sites: the organism trees hold
+  the new genomes (*Plasmodium ovale* is two subspecies), the `total_variants` summary
+  spans 1 to 4,878 variants over 5,641 records, and the gene with experiments outstanding
+  reads 40 of them expired and 1 missing.
+- `veupathdb-py` is 0.9.0b25.
+
 ## 2026-11-30 - 0.9.0b24: a search list is a definition of the login
 
 - `GET /record-types/{type}/searches` is a definition, kept for an hour under the login

@@ -447,7 +447,7 @@ def test_wdk_param_018_a_range_facets_bounds_come_only_from_its_term_summary() -
     assert facet is not None
     assert facet.members == []
     assert FacetRange.of(summary, facet) == FacetRange(
-        min=1, max=4823, records=5643, units="variants"
+        min=1, max=4878, records=5641, units="variants"
     )
 
 

@@ -5,7 +5,7 @@
     "url": "https://qa.vectorbase.org/vectorbase.qa/service/record-types/transcript/searches/GenesByGeneModelChars?expandParams=true",
     "status": 200,
     "content_type": "application/json",
-    "recorded_at": "2026-10-17",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-PARAM-013"
   },
   "body": {
@@ -297,6 +297,13 @@
                                 "children": [
                                   {
                                     "data": {
+                                      "display": "Ixodes scapularis Gulia-Nuss",
+                                      "term": "Ixodes scapularis Gulia-Nuss"
+                                    },
+                                    "children": []
+                                  },
+                                  {
+                                    "data": {
                                       "display": "Ixodes scapularis ISE6",
                                       "term": "Ixodes scapularis ISE6"
                                     },
@@ -370,6 +377,13 @@
                             "data": {
                               "display": "Sarcoptes scabiei Arlian",
                               "term": "Sarcoptes scabiei Arlian"
+                            },
+                            "children": []
+                          },
+                          {
+                            "data": {
+                              "display": "Sarcoptes scabiei X4-3",
+                              "term": "Sarcoptes scabiei X4-3"
                             },
                             "children": []
                           }

@@ -5,7 +5,7 @@
     "url": "https://qa.orthomcl.org/orthomcl.qa/service/record-types/group/searches/GroupsByPhyleticPattern/reports/standard",
     "status": 200,
     "content_type": "application/json",
-    "recorded_at": "2026-10-21",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-SITE-009"
   },
   "body": {
@@ -15,91 +15,101 @@
           "TaxonCounts": [
             {
               "count": "1",
-              "taxon_id": "5412573",
-              "abbrev": "prei"
+              "taxon_id": "3013640",
+              "abbrev": "povp"
             },
             {
               "count": "1",
-              "taxon_id": "5412547",
-              "abbrev": "prel"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412546",
-              "abbrev": "hpil"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412550",
-              "abbrev": "pova"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412568",
-              "abbrev": "pvip"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412563",
-              "abbrev": "pfra"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523657",
-              "abbrev": "pber"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412570",
+              "taxon_id": "3013656",
               "abbrev": "pvpv"
             },
             {
               "count": "1",
-              "taxon_id": "4523561",
-              "abbrev": "pfal"
+              "taxon_id": "3013649",
+              "abbrev": "pfra"
             },
             {
               "count": "1",
-              "taxon_id": "5412571",
-              "abbrev": "pgal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412549",
-              "abbrev": "pmal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523668",
+              "taxon_id": "2076905",
               "abbrev": "pcha"
             },
             {
               "count": "1",
-              "taxon_id": "4528271",
+              "taxon_id": "3013633",
+              "abbrev": "prel"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013639",
+              "abbrev": "pocp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013651",
+              "abbrev": "pvip"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076894",
+              "abbrev": "pber"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013659",
+              "abbrev": "prei"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013652",
+              "abbrev": "pyoe"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013643",
+              "abbrev": "pmal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013630",
               "abbrev": "vbra"
             },
             {
               "count": "1",
-              "taxon_id": "4525720",
+              "taxon_id": "3013635",
+              "abbrev": "pova"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2077072",
+              "abbrev": "pfal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076957",
               "abbrev": "pkno"
             },
             {
               "count": "1",
-              "taxon_id": "5412566",
-              "abbrev": "pyoe"
+              "taxon_id": "3013657",
+              "abbrev": "pgal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013626",
+              "abbrev": "hpil"
             }
           ]
         },
-        "displayName": "OG8_0090239",
+        "displayName": "OG9r1_0091556",
         "recordClassName": "GroupRecordClasses.GroupRecordClass",
         "attributes": {
-          "number_of_members": "15",
-          "primary_key": "OG8_0090239"
+          "number_of_members": "17",
+          "primary_key": "OG9r1_0091556"
         },
         "id": [
           {
             "name": "group_name",
-            "value": "OG8_0090239"
+            "value": "OG9r1_0091556"
           }
         ],
         "tableErrors": []
@@ -109,462 +119,136 @@
           "TaxonCounts": [
             {
               "count": "1",
-              "taxon_id": "5412561",
-              "abbrev": "pvvc"
+              "taxon_id": "3013635",
+              "abbrev": "pova"
             },
             {
               "count": "1",
-              "taxon_id": "4523657",
-              "abbrev": "pber"
+              "taxon_id": "3013647",
+              "abbrev": "pvce"
             },
             {
               "count": "1",
-              "taxon_id": "5412549",
-              "abbrev": "pmal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412564",
+              "taxon_id": "3013654",
               "abbrev": "pvld"
             },
             {
               "count": "1",
-              "taxon_id": "5412547",
-              "abbrev": "prel"
+              "taxon_id": "3013659",
+              "abbrev": "prei"
             },
             {
               "count": "1",
-              "taxon_id": "5412512",
-              "abbrev": "bbes"
+              "taxon_id": "3013657",
+              "abbrev": "pgal"
             },
             {
               "count": "1",
-              "taxon_id": "5412473",
-              "abbrev": "cfel"
+              "taxon_id": "3013642",
+              "abbrev": "pvvc"
             },
             {
               "count": "1",
-              "taxon_id": "4525720",
-              "abbrev": "pkno"
+              "taxon_id": "3013652",
+              "abbrev": "pyoe"
             },
             {
               "count": "1",
-              "taxon_id": "4523668",
-              "abbrev": "pcha"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4527782",
+              "taxon_id": "2079314",
               "abbrev": "tgon"
             },
             {
               "count": "1",
-              "taxon_id": "5412571",
-              "abbrev": "pgal"
+              "taxon_id": "2077072",
+              "abbrev": "pfal"
             },
             {
               "count": "1",
-              "taxon_id": "5412566",
-              "abbrev": "pyoe"
+              "taxon_id": "3013639",
+              "abbrev": "pocp"
             },
             {
               "count": "1",
-              "taxon_id": "5412546",
-              "abbrev": "hpil"
+              "taxon_id": "3013633",
+              "abbrev": "prel"
             },
             {
               "count": "1",
-              "taxon_id": "5412573",
-              "abbrev": "prei"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412568",
-              "abbrev": "pvip"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412558",
+              "taxon_id": "3013648",
               "abbrev": "pvbd"
             },
             {
               "count": "1",
-              "taxon_id": "5412514",
-              "abbrev": "ccay"
+              "taxon_id": "3013890",
+              "abbrev": "cfel"
             },
             {
               "count": "1",
-              "taxon_id": "5412557",
-              "abbrev": "pvce"
+              "taxon_id": "2076957",
+              "abbrev": "pkno"
             },
             {
               "count": "1",
-              "taxon_id": "5412550",
-              "abbrev": "pova"
+              "taxon_id": "3013754",
+              "abbrev": "bbes"
             },
             {
               "count": "1",
-              "taxon_id": "5412903",
+              "taxon_id": "3013750",
               "abbrev": "efla"
             },
             {
               "count": "1",
-              "taxon_id": "4523561",
-              "abbrev": "pfal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412570",
-              "abbrev": "pvpv"
-            }
-          ]
-        },
-        "displayName": "OG8_0090240",
-        "recordClassName": "GroupRecordClasses.GroupRecordClass",
-        "attributes": {
-          "number_of_members": "22",
-          "primary_key": "OG8_0090240"
-        },
-        "id": [
-          {
-            "name": "group_name",
-            "value": "OG8_0090240"
-          }
-        ],
-        "tableErrors": []
-      },
-      {
-        "tables": {
-          "TaxonCounts": [
-            {
-              "count": "1",
-              "taxon_id": "4523561",
-              "abbrev": "pfal"
-            }
-          ]
-        },
-        "displayName": "OG8_0103542",
-        "recordClassName": "GroupRecordClasses.GroupRecordClass",
-        "attributes": {
-          "number_of_members": "1",
-          "primary_key": "OG8_0103542"
-        },
-        "id": [
-          {
-            "name": "group_name",
-            "value": "OG8_0103542"
-          }
-        ],
-        "tableErrors": []
-      },
-      {
-        "tables": {
-          "TaxonCounts": [
-            {
-              "count": "1",
-              "taxon_id": "5412550",
-              "abbrev": "pova"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412570",
-              "abbrev": "pvpv"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523657",
-              "abbrev": "pber"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412547",
-              "abbrev": "prel"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4525720",
-              "abbrev": "pkno"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412568",
-              "abbrev": "pvip"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412549",
-              "abbrev": "pmal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412566",
-              "abbrev": "pyoe"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523561",
-              "abbrev": "pfal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523668",
-              "abbrev": "pcha"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412571",
-              "abbrev": "pgal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412544",
-              "abbrev": "htar"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412573",
-              "abbrev": "prei"
-            }
-          ]
-        },
-        "displayName": "OG8_0103573",
-        "recordClassName": "GroupRecordClasses.GroupRecordClass",
-        "attributes": {
-          "number_of_members": "13",
-          "primary_key": "OG8_0103573"
-        },
-        "id": [
-          {
-            "name": "group_name",
-            "value": "OG8_0103573"
-          }
-        ],
-        "tableErrors": []
-      },
-      {
-        "tables": {
-          "TaxonCounts": [
-            {
-              "count": "1",
-              "taxon_id": "5412570",
-              "abbrev": "pvpv"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412547",
-              "abbrev": "prel"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412557",
-              "abbrev": "pvce"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412550",
-              "abbrev": "pova"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412558",
-              "abbrev": "pvbd"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412564",
-              "abbrev": "pvld"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523561",
-              "abbrev": "pfal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412569",
-              "abbrev": "pyyx"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412573",
-              "abbrev": "prei"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412895",
-              "abbrev": "pccb"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412561",
-              "abbrev": "pvvc"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412544",
-              "abbrev": "htar"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412549",
-              "abbrev": "pmal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523668",
-              "abbrev": "pcha"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412563",
-              "abbrev": "pfra"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412566",
-              "abbrev": "pyoe"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412562",
-              "abbrev": "pvin"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523657",
-              "abbrev": "pber"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412559",
-              "abbrev": "pvpc"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412565",
-              "abbrev": "pvcr"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412571",
-              "abbrev": "pgal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4525720",
-              "abbrev": "pkno"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4525711",
-              "abbrev": "pinu"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412568",
-              "abbrev": "pvip"
-            }
-          ]
-        },
-        "displayName": "OG8_0103631",
-        "recordClassName": "GroupRecordClasses.GroupRecordClass",
-        "attributes": {
-          "number_of_members": "24",
-          "primary_key": "OG8_0103631"
-        },
-        "id": [
-          {
-            "name": "group_name",
-            "value": "OG8_0103631"
-          }
-        ],
-        "tableErrors": []
-      },
-      {
-        "tables": {
-          "TaxonCounts": [
-            {
-              "count": "1",
-              "taxon_id": "5412568",
-              "abbrev": "pvip"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412570",
-              "abbrev": "pvpv"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412550",
-              "abbrev": "pova"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412566",
-              "abbrev": "pyoe"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412573",
-              "abbrev": "prei"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412544",
-              "abbrev": "htar"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412546",
+              "taxon_id": "3013626",
               "abbrev": "hpil"
             },
             {
               "count": "1",
-              "taxon_id": "4523561",
-              "abbrev": "pfal"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412547",
-              "abbrev": "prel"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4525720",
-              "abbrev": "pkno"
-            },
-            {
-              "count": "1",
-              "taxon_id": "4523657",
-              "abbrev": "pber"
-            },
-            {
-              "count": "1",
-              "taxon_id": "5412549",
+              "taxon_id": "3013643",
               "abbrev": "pmal"
             },
             {
               "count": "1",
-              "taxon_id": "5412571",
-              "abbrev": "pgal"
+              "taxon_id": "3013651",
+              "abbrev": "pvip"
             },
             {
               "count": "1",
-              "taxon_id": "4523668",
+              "taxon_id": "3013748",
+              "abbrev": "ccay"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013640",
+              "abbrev": "povp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076894",
+              "abbrev": "pber"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013656",
+              "abbrev": "pvpv"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076905",
               "abbrev": "pcha"
             }
           ]
         },
-        "displayName": "OG8_0103636",
+        "displayName": "OG9r1_0091557",
         "recordClassName": "GroupRecordClasses.GroupRecordClass",
         "attributes": {
-          "number_of_members": "14",
-          "primary_key": "OG8_0103636"
+          "number_of_members": "24",
+          "primary_key": "OG9r1_0091557"
         },
         "id": [
           {
             "name": "group_name",
-            "value": "OG8_0103636"
+            "value": "OG9r1_0091557"
           }
         ],
         "tableErrors": []
@@ -574,26 +258,392 @@
           "TaxonCounts": [
             {
               "count": "1",
-              "taxon_id": "4523561",
+              "taxon_id": "2076894",
+              "abbrev": "pber"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013635",
+              "abbrev": "pova"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076905",
+              "abbrev": "pcha"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076957",
+              "abbrev": "pkno"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2077072",
               "abbrev": "pfal"
             },
             {
               "count": "1",
-              "taxon_id": "5412573",
+              "taxon_id": "3013639",
+              "abbrev": "pocp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013633",
+              "abbrev": "prel"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013651",
+              "abbrev": "pvip"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013652",
+              "abbrev": "pyoe"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013659",
               "abbrev": "prei"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013643",
+              "abbrev": "pmal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013656",
+              "abbrev": "pvpv"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013627",
+              "abbrev": "htar"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013640",
+              "abbrev": "povp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013657",
+              "abbrev": "pgal"
             }
           ]
         },
-        "displayName": "OG8_0104126",
+        "displayName": "OG9r1_0105161",
         "recordClassName": "GroupRecordClasses.GroupRecordClass",
         "attributes": {
-          "number_of_members": "2",
-          "primary_key": "OG8_0104126"
+          "number_of_members": "15",
+          "primary_key": "OG9r1_0105161"
         },
         "id": [
           {
             "name": "group_name",
-            "value": "OG8_0104126"
+            "value": "OG9r1_0105161"
+          }
+        ],
+        "tableErrors": []
+      },
+      {
+        "tables": {
+          "TaxonCounts": [
+            {
+              "count": "1",
+              "taxon_id": "3013659",
+              "abbrev": "prei"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2077072",
+              "abbrev": "pfal"
+            }
+          ]
+        },
+        "displayName": "OG9r1_0105245",
+        "recordClassName": "GroupRecordClasses.GroupRecordClass",
+        "attributes": {
+          "number_of_members": "2",
+          "primary_key": "OG9r1_0105245"
+        },
+        "id": [
+          {
+            "name": "group_name",
+            "value": "OG9r1_0105245"
+          }
+        ],
+        "tableErrors": []
+      },
+      {
+        "tables": {
+          "TaxonCounts": [
+            {
+              "count": "1",
+              "taxon_id": "2077072",
+              "abbrev": "pfal"
+            }
+          ]
+        },
+        "displayName": "OG9r1_0105423",
+        "recordClassName": "GroupRecordClasses.GroupRecordClass",
+        "attributes": {
+          "number_of_members": "1",
+          "primary_key": "OG9r1_0105423"
+        },
+        "id": [
+          {
+            "name": "group_name",
+            "value": "OG9r1_0105423"
+          }
+        ],
+        "tableErrors": []
+      },
+      {
+        "tables": {
+          "TaxonCounts": [
+            {
+              "count": "1",
+              "taxon_id": "3013640",
+              "abbrev": "povp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013652",
+              "abbrev": "pyoe"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013643",
+              "abbrev": "pmal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076905",
+              "abbrev": "pcha"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013633",
+              "abbrev": "prel"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013635",
+              "abbrev": "pova"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013639",
+              "abbrev": "pocp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076957",
+              "abbrev": "pkno"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013656",
+              "abbrev": "pvpv"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013659",
+              "abbrev": "prei"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2077072",
+              "abbrev": "pfal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013651",
+              "abbrev": "pvip"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076894",
+              "abbrev": "pber"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013627",
+              "abbrev": "htar"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013626",
+              "abbrev": "hpil"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013657",
+              "abbrev": "pgal"
+            }
+          ]
+        },
+        "displayName": "OG9r1_0105581",
+        "recordClassName": "GroupRecordClasses.GroupRecordClass",
+        "attributes": {
+          "number_of_members": "16",
+          "primary_key": "OG9r1_0105581"
+        },
+        "id": [
+          {
+            "name": "group_name",
+            "value": "OG9r1_0105581"
+          }
+        ],
+        "tableErrors": []
+      },
+      {
+        "tables": {
+          "TaxonCounts": [
+            {
+              "count": "1",
+              "taxon_id": "3013645",
+              "abbrev": "pvin"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013679",
+              "abbrev": "pccb"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013639",
+              "abbrev": "pocp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076894",
+              "abbrev": "pber"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076957",
+              "abbrev": "pkno"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076947",
+              "abbrev": "pinu"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013627",
+              "abbrev": "htar"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013643",
+              "abbrev": "pmal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2077072",
+              "abbrev": "pfal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013654",
+              "abbrev": "pvld"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013657",
+              "abbrev": "pgal"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013642",
+              "abbrev": "pvvc"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013656",
+              "abbrev": "pvpv"
+            },
+            {
+              "count": "1",
+              "taxon_id": "2076905",
+              "abbrev": "pcha"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013641",
+              "abbrev": "pvpc"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013653",
+              "abbrev": "pyyx"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013648",
+              "abbrev": "pvbd"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013652",
+              "abbrev": "pyoe"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013633",
+              "abbrev": "prel"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013647",
+              "abbrev": "pvce"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013640",
+              "abbrev": "povp"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013651",
+              "abbrev": "pvip"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013659",
+              "abbrev": "prei"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013635",
+              "abbrev": "pova"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013650",
+              "abbrev": "pvcr"
+            },
+            {
+              "count": "1",
+              "taxon_id": "3013649",
+              "abbrev": "pfra"
+            }
+          ]
+        },
+        "displayName": "OG9r1_0105620",
+        "recordClassName": "GroupRecordClasses.GroupRecordClass",
+        "attributes": {
+          "number_of_members": "26",
+          "primary_key": "OG9r1_0105620"
+        },
+        "id": [
+          {
+            "name": "group_name",
+            "value": "OG9r1_0105620"
           }
         ],
         "tableErrors": []

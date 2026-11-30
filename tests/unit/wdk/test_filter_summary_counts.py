@@ -34,5 +34,5 @@ async def test_the_request_is_the_one_the_fixture_was_recorded_with(
 
     assert (post.paths, post.body) == ([recorded.path], recorded.body)
     assert counts == WDKFilterSummaryCounts(
-        filtered=538, unfiltered=538, native_filtered=538, native_unfiltered=538
+        filtered=546, unfiltered=546, native_filtered=546, native_unfiltered=546
     )

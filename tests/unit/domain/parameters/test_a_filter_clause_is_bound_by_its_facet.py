@@ -219,17 +219,17 @@ class TestAFacetRange:
 
         span = FacetRange.of(_summary("ontology_term_summary_total_variants"), facet)
 
-        assert span == FacetRange(min=1, max=4823, records=5643, units="variants")
+        assert span == FacetRange(min=1, max=4878, records=5641, units="variants")
         assert span is not None
-        assert span.text() == "1 to 4,823 variants over 5,643 records"
+        assert span.text() == "1 to 4,878 variants over 5,641 records"
 
     def test_a_range_past_the_largest_value_selects_nothing(self) -> None:
         facet = _facet(_variant_stats(), "total_variants")
         span = FacetRange.of(_summary("ontology_term_summary_total_variants"), facet)
 
         assert span is not None
-        assert span.selects(NumberBounds(min=4824, max=None)) is False
-        assert span.selects(NumberBounds(min=4823, max=None)) is True
+        assert span.selects(NumberBounds(min=4879, max=None)) is False
+        assert span.selects(NumberBounds(min=4878, max=None)) is True
 
     def test_a_date_range_is_read_as_iso_dates(self) -> None:
         facet = _facet(_samples(), "Collection date")
@@ -417,8 +417,8 @@ def test_a_range_is_read_under_the_other_clauses() -> None:
         _summary("ontology_term_summary_total_variants_under_high_impact"), facet
     )
 
-    assert alone == FacetRange(min=1, max=4823, records=5643, units="variants")
-    assert under == FacetRange(min=2, max=4823, records=3207, units="variants")
+    assert alone == FacetRange(min=1, max=4878, records=5641, units="variants")
+    assert under == FacetRange(min=2, max=4878, records=3128, units="variants")
     assert under is not None
     assert under.selects(NumberBounds(min=None, max=1)) is False
 
@@ -457,7 +457,7 @@ class TestAFacetShowsARangeOnlyWhenRead:
 
         assert shown["range"] == {
             "min": "1",
-            "max": "4,823",
-            "records": 5643,
+            "max": "4,878",
+            "records": 5641,
             "units": "variants",
         }

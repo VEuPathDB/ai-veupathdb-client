@@ -5,7 +5,7 @@
     "url": "https://qa.plasmodb.org/plasmo.qa/service/record-types/transcript/searches/GenesByOrthologPattern?expandParams=true",
     "status": 200,
     "content_type": "application/json",
-    "recorded_at": "2026-11-22",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-PARAM-020"
   },
   "body": {
@@ -821,6 +821,11 @@
               "COCC"
             ],
             [
+              "cxia",
+              "5",
+              "COCC"
+            ],
+            [
               "eace",
               "5",
               "COCC"
@@ -1206,7 +1211,17 @@
               "HAEM"
             ],
             [
+              "pocp",
+              "6",
+              "HAEM"
+            ],
+            [
               "pova",
+              "6",
+              "HAEM"
+            ],
+            [
+              "povp",
               "6",
               "HAEM"
             ],
@@ -1731,6 +1746,11 @@
               "EUGL"
             ],
             [
+              "tcdm",
+              "3",
+              "EUGL"
+            ],
+            [
               "tcoi",
               "3",
               "EUGL"
@@ -1841,7 +1861,7 @@
               "VIRI"
             ],
             [
-              "atha",
+              "athc",
               "4",
               "STRE"
             ],
@@ -1856,7 +1876,7 @@
               "STRE"
             ],
             [
-              "osat",
+              "osnp",
               "4",
               "STRE"
             ],
@@ -2416,6 +2436,11 @@
               "BASI"
             ],
             [
+              "rsoa",
+              "4",
+              "BASI"
+            ],
+            [
               "rtai",
               "4",
               "BASI"
@@ -2472,6 +2497,11 @@
             ],
             [
               "aapi",
+              "4",
+              "ASCO"
+            ],
+            [
+              "abat",
               "4",
               "ASCO"
             ],
@@ -2866,6 +2896,11 @@
               "ASCO"
             ],
             [
+              "cglc",
+              "4",
+              "ASCO"
+            ],
+            [
               "cgld",
               "4",
               "ASCO"
@@ -2996,6 +3031,11 @@
               "ASCO"
             ],
             [
+              "czea",
+              "4",
+              "ASCO"
+            ],
+            [
               "dfab",
               "4",
               "ASCO"
@@ -3061,6 +3101,11 @@
               "ASCO"
             ],
             [
+              "fcul",
+              "4",
+              "ASCO"
+            ],
+            [
               "ffuj",
               "4",
               "ASCO"
@@ -3071,7 +3116,37 @@
               "ASCO"
             ],
             [
+              "fgcm",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fgcs",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fgks",
+              "4",
+              "ASCO"
+            ],
+            [
               "fgra",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fgrk",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fgrs",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fgru",
               "4",
               "ASCO"
             ],
@@ -3141,12 +3216,27 @@
               "ASCO"
             ],
             [
+              "fpoa",
+              "4",
+              "ASCO"
+            ],
+            [
               "fprn",
               "4",
               "ASCO"
             ],
             [
               "fpro",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fpsc",
+              "4",
+              "ASCO"
+            ],
+            [
+              "fpse",
               "4",
               "ASCO"
             ],
@@ -3436,6 +3526,16 @@
               "ASCO"
             ],
             [
+              "pter",
+              "4",
+              "ASCO"
+            ],
+            [
+              "ptrm",
+              "4",
+              "ASCO"
+            ],
+            [
               "pvar",
               "4",
               "ASCO"
@@ -3446,12 +3546,32 @@
               "ASCO"
             ],
             [
+              "pxan",
+              "4",
+              "ASCO"
+            ],
+            [
+              "rcol",
+              "4",
+              "ASCO"
+            ],
+            [
+              "rgra",
+              "4",
+              "ASCO"
+            ],
+            [
               "rlau",
               "4",
               "ASCO"
             ],
             [
               "rmac",
+              "4",
+              "ASCO"
+            ],
+            [
+              "rsec",
               "4",
               "ASCO"
             ],
@@ -3722,6 +3842,11 @@
             ],
             [
               "cele",
+              "4",
+              "NEMA"
+            ],
+            [
+              "hcon",
               "4",
               "NEMA"
             ],
@@ -4106,6 +4231,11 @@
               "ARTH"
             ],
             [
+              "isgn",
+              "4",
+              "ARTH"
+            ],
+            [
               "lcup",
               "4",
               "ARTH"
@@ -4202,6 +4332,11 @@
             ],
             [
               "ssca",
+              "4",
+              "ARTH"
+            ],
+            [
+              "sscx",
               "4",
               "ARTH"
             ],
@@ -4421,6 +4556,11 @@
               "OMET"
             ],
             [
+              "egra",
+              "4",
+              "OMET"
+            ],
+            [
               "hrob",
               "4",
               "OMET"
@@ -4437,6 +4577,21 @@
             ],
             [
               "rvar",
+              "4",
+              "OMET"
+            ],
+            [
+              "sheg",
+              "4",
+              "OMET"
+            ],
+            [
+              "sjfm",
+              "4",
+              "OMET"
+            ],
+            [
+              "sman",
               "4",
               "OMET"
             ],
@@ -4775,7 +4930,7 @@
             ],
             [
               "cper",
-              "Clostridium perfringens str. 13",
+              "Clostridium perfringens ATCC 13124",
               "FIRM"
             ],
             [
@@ -5115,7 +5270,7 @@
             ],
             [
               "damy",
-              "Desulfurococcus amylolyticus 1221n",
+              "Desulfurococcus amylolyticus DSM 16532",
               "CREN"
             ],
             [
@@ -5361,6 +5516,11 @@
             [
               "cubi",
               "Cryptosporidium ubiquitum isolate 39726",
+              "COCC"
+            ],
+            [
+              "cxia",
+              "Cryptosporidium xiaoi 52996",
               "COCC"
             ],
             [
@@ -5749,8 +5909,18 @@
               "HAEM"
             ],
             [
+              "pocp",
+              "Plasmodium ovale curtisi Poc221",
+              "HAEM"
+            ],
+            [
               "pova",
               "Plasmodium ovale curtisi GH01",
+              "HAEM"
+            ],
+            [
+              "povp",
+              "Plasmodium ovale wallikeri Pow222",
               "HAEM"
             ],
             [
@@ -6274,6 +6444,11 @@
               "EUGL"
             ],
             [
+              "tcdm",
+              "Trypanosoma cruzi Dm28c 2024",
+              "EUGL"
+            ],
+            [
               "tcoi",
               "Trypanosoma congolense IL3000 2019",
               "EUGL"
@@ -6384,8 +6559,8 @@
               "VIRI"
             ],
             [
-              "atha",
-              "Arabidopsis thaliana",
+              "athc",
+              "Arabidopsis thaliana Columbia",
               "STRE"
             ],
             [
@@ -6399,8 +6574,8 @@
               "STRE"
             ],
             [
-              "osat",
-              "Oryza sativa Japonica Group",
+              "osnp",
+              "Oryza sativa Nipponbare",
               "STRE"
             ],
             [
@@ -6959,6 +7134,11 @@
               "BASI"
             ],
             [
+              "rsoa",
+              "Rhizoctonia solani AG-1 IA",
+              "BASI"
+            ],
+            [
               "rtai",
               "Rhodotorula taiwanensis",
               "BASI"
@@ -7016,6 +7196,11 @@
             [
               "aapi",
               "Ascosphaera apis ARSEF 7405",
+              "ASCO"
+            ],
+            [
+              "abat",
+              "Alternaria brassicicola ATCC 96836",
               "ASCO"
             ],
             [
@@ -7385,7 +7570,7 @@
             ],
             [
               "cfab",
-              "Cyberlindnera fabianii 65",
+              "Petasospora fabianii 65",
               "ASCO"
             ],
             [
@@ -7406,6 +7591,11 @@
             [
               "cglb",
               "Nakaseomyces glabratus BG2",
+              "ASCO"
+            ],
+            [
+              "cglc",
+              "Colletotrichum gloeosporioides Lc1",
               "ASCO"
             ],
             [
@@ -7480,7 +7670,7 @@
             ],
             [
               "cpac",
-              "Candida parapsilosis CDC317",
+              "Lodderomyces parapsilosis CDC317",
               "ASCO"
             ],
             [
@@ -7536,6 +7726,11 @@
             [
               "cyeg",
               "Cladophialophora yegresii CBS 114405",
+              "ASCO"
+            ],
+            [
+              "czea",
+              "Cercospora zeae-maydis SCOH1-5",
               "ASCO"
             ],
             [
@@ -7604,6 +7799,11 @@
               "ASCO"
             ],
             [
+              "fcul",
+              "Fusarium culmorum Class2-1B",
+              "ASCO"
+            ],
+            [
               "ffuj",
               "Fusarium fujikuroi IMI 58289",
               "ASCO"
@@ -7614,8 +7814,38 @@
               "ASCO"
             ],
             [
+              "fgcm",
+              "Fusarium graminearum CML3066",
+              "ASCO"
+            ],
+            [
+              "fgcs",
+              "Fusarium graminearum CS3005",
+              "ASCO"
+            ],
+            [
+              "fgks",
+              "Fusarium graminearum KSU23389",
+              "ASCO"
+            ],
+            [
               "fgra",
               "Fusarium graminearum PH-1",
+              "ASCO"
+            ],
+            [
+              "fgrk",
+              "Fusarium graminearum KSU23473",
+              "ASCO"
+            ],
+            [
+              "fgrs",
+              "Fusarium graminearum KSU23522",
+              "ASCO"
+            ],
+            [
+              "fgru",
+              "Fusarium graminearum KSU23468",
               "ASCO"
             ],
             [
@@ -7684,6 +7914,11 @@
               "ASCO"
             ],
             [
+              "fpoa",
+              "Fusarium poae DAOMC 252244",
+              "ASCO"
+            ],
+            [
               "fprn",
               "Fusarium proliferatum strain NRRL62905",
               "ASCO"
@@ -7691,6 +7926,16 @@
             [
               "fpro",
               "Fusarium proliferatum ET1",
+              "ASCO"
+            ],
+            [
+              "fpsc",
+              "Fusarium pseudograminearum Class2-1C",
+              "ASCO"
+            ],
+            [
+              "fpse",
+              "Alternaria arborescens FERA 675",
               "ASCO"
             ],
             [
@@ -7979,6 +8224,16 @@
               "ASCO"
             ],
             [
+              "pter",
+              "Pyrenophora teres f. teres 0-1",
+              "ASCO"
+            ],
+            [
+              "ptrm",
+              "Pyrenophora tritici-repentis M4",
+              "ASCO"
+            ],
+            [
               "pvar",
               "Paecilomyces variotii CBS 101075",
               "ASCO"
@@ -7989,6 +8244,21 @@
               "ASCO"
             ],
             [
+              "pxan",
+              "Podosphaera xanthii YZU573",
+              "ASCO"
+            ],
+            [
+              "rcol",
+              "Ramularia collo-cygni URUG2",
+              "ASCO"
+            ],
+            [
+              "rgra",
+              "Rhynchosporium graminicola WAI453",
+              "ASCO"
+            ],
+            [
               "rlau",
               "Raffaelea lauricola RL4",
               "ASCO"
@@ -7996,6 +8266,11 @@
             [
               "rmac",
               "Rhinocladiella mackenziei CBS 650.93",
+              "ASCO"
+            ],
+            [
+              "rsec",
+              "Rhynchosporium secalis 02CH4-6a.1",
               "ASCO"
             ],
             [
@@ -8265,7 +8540,12 @@
             ],
             [
               "cele",
-              "Caenorhabditis elegans",
+              "Caenorhabditis elegans Bristol N2",
+              "NEMA"
+            ],
+            [
+              "hcon",
+              "Haemonchus contortus ISE/inbred ISE",
               "NEMA"
             ],
             [
@@ -8649,6 +8929,11 @@
               "ARTH"
             ],
             [
+              "isgn",
+              "Ixodes scapularis Gulia-Nuss",
+              "ARTH"
+            ],
+            [
               "lcup",
               "Lucilia cuprina Lc7/37",
               "ARTH"
@@ -8746,6 +9031,11 @@
             [
               "ssca",
               "Sarcoptes scabiei Arlian",
+              "ARTH"
+            ],
+            [
+              "sscx",
+              "Sarcoptes scabiei X4-3",
               "ARTH"
             ],
             [
@@ -8964,6 +9254,11 @@
               "OMET"
             ],
             [
+              "egra",
+              "Echinococcus granulosus G1",
+              "OMET"
+            ],
+            [
               "hrob",
               "Helobdella robusta",
               "OMET"
@@ -8981,6 +9276,21 @@
             [
               "rvar",
               "Ramazzottius varieornatus",
+              "OMET"
+            ],
+            [
+              "sheg",
+              "Schistosoma haematobium Egypt",
+              "OMET"
+            ],
+            [
+              "sjfm",
+              "Schistosoma japonicum F4M4",
+              "OMET"
+            ],
+            [
+              "sman",
+              "Schistosoma mansoni Puerto Rico",
               "OMET"
             ],
             [
@@ -9747,6 +10057,20 @@
                             "data": {
                               "display": "Plasmodium ovale curtisi GH01",
                               "term": "Plasmodium ovale curtisi GH01"
+                            },
+                            "children": []
+                          },
+                          {
+                            "data": {
+                              "display": "Plasmodium ovale curtisi Poc221",
+                              "term": "Plasmodium ovale curtisi Poc221"
+                            },
+                            "children": []
+                          },
+                          {
+                            "data": {
+                              "display": "Plasmodium ovale wallikeri Pow222",
+                              "term": "Plasmodium ovale wallikeri Pow222"
                             },
                             "children": []
                           },

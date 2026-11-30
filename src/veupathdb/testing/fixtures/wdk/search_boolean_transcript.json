@@ -5,7 +5,7 @@
     "url": "https://qa.plasmodb.org/plasmo.qa/service/record-types/transcript/searches/boolean_question_TranscriptRecordClasses_TranscriptRecordClass?expandParams=true",
     "status": 200,
     "content_type": "application/json",
-    "recorded_at": "2026-10-17",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-STEP-006, WDK-STEP-008"
   },
   "body": {

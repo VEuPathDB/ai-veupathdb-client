@@ -5,7 +5,7 @@
     "url": "https://qa.orthomcl.org/orthomcl.qa/service/record-types/sequence/searches/ByAccession/reports/abbreviation-wordCloud",
     "status": 200,
     "content_type": "text/plain",
-    "recorded_at": "2026-10-21",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-ANS-011"
   },
   "body": {
@@ -141,6 +141,10 @@
       {
         "count": 1,
         "word": "cubi"
+      },
+      {
+        "count": 1,
+        "word": "cxia"
       },
       {
         "count": 1,
@@ -388,7 +392,15 @@
       },
       {
         "count": 1,
+        "word": "pocp"
+      },
+      {
+        "count": 1,
         "word": "pova"
+      },
+      {
+        "count": 1,
+        "word": "povp"
       },
       {
         "count": 1,

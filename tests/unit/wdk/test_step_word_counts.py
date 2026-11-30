@@ -45,7 +45,7 @@ async def test_a_steps_word_counts_are_read_with_the_columns_reporter(
 
     assert report.paths == ["/users/1/steps/101/reports/abbreviation-wordCloud"]
     assert report.bodies == [{"reportConfig": {}}]
-    assert (len(counts.tags), counts.total) == (139, 139)
+    assert (len(counts.tags), counts.total) == (142, 142)
     assert {tag.count for tag in counts.tags} == {1}
 
 
@@ -88,10 +88,10 @@ def test_one_genuine_tag_is_a_count() -> None:
 def test_counts_that_sum_to_the_step_are_read_per_value() -> None:
     counts = WDKWordCounts.model_validate(_recorded_counts())
 
-    per_value = counts.record_counts(139)
+    per_value = counts.record_counts(142)
 
     assert (len(per_value), per_value["pfal"], set(per_value.values())) == (
-        139,
+        142,
         1,
         {1},
     )
@@ -128,7 +128,7 @@ def test_a_column_of_several_words_per_value_is_not_counted_per_record() -> None
 
     words = {tag.word: tag.count for tag in counts.tags}
 
-    assert (len(counts.tags), counts.total) == (204, 460)
-    assert (words["Plasmodium"], words["strain"]) == (61, 32)
-    with pytest.raises(ColumnNotCountableError, match=r"sum to 460.*holds 139 records"):
-        counts.record_counts(139)
+    assert (len(counts.tags), counts.total) == (207, 470)
+    assert (words["Plasmodium"], words["strain"]) == (63, 32)
+    with pytest.raises(ColumnNotCountableError, match=r"sum to 470.*holds 142 records"):
+        counts.record_counts(142)

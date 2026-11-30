@@ -5,7 +5,7 @@
     "url": "https://qa.plasmodb.org/plasmo.qa/service/record-types/gene/searches/single_record_question_GeneRecordClasses_GeneRecordClass/reports/aiExpression",
     "status": 200,
     "content_type": "text/plain",
-    "recorded_at": "2026-10-17",
+    "recorded_at": "2026-11-30",
     "reads": "WDK-ANS-009"
   },
   "body": {
@@ -32,12 +32,12 @@
         "DS_87e4fcafff": "expired",
         "DS_7349a4c6a5": "expired",
         "DS_c6622915ff": "expired",
-        "DS_75698b88ac": "expired",
         "DS_28ef9b0494": "expired",
         "DS_6b6033af33": "expired",
         "DS_3ef554e244": "expired",
         "DS_fe2b5a278f": "expired",
         "DS_3f06ca816e": "expired",
+        "DS_a24bd80015": "missing",
         "DS_ee181c11b8": "expired",
         "DS_84d52f99c7": "expired",
         "DS_198bfa8376": "expired",

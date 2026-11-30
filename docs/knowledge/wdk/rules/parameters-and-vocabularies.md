@@ -724,7 +724,7 @@ The bounds come only from
 `POST .../{paramName}/ontology-term-summary` with `{ontologyId, filters,
 contextParamValues}`, read under the values of every parent, hidden ones included
 ([WDK-PARAM-014](#wdk-param-014---a-filter-parameters-term-summary-counts-the-values-of-one-ontology-term-the-value-is-its-own-label-and-the-terms-label-is-the-ontologys-display)).
-The recorded summary of `total_variants` spans 1 to 4,823 variants over 5,643 records.
+The recorded summary of `total_variants` spans 1 to 4,878 variants over 5,641 records.
 
 ### WDK-PARAM-019 - An empty value is valid exactly where the parameter allows it, whatever its kind
 
