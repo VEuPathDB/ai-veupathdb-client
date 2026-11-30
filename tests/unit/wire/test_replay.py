@@ -71,10 +71,23 @@ def test_a_read_with_none_at_its_epoch_takes_the_last_before_it() -> None:
     assert played.take(read.key(), write=False) == read
 
 
-def test_a_read_recorded_only_after_its_epoch_is_a_miss() -> None:
+def test_a_read_sent_before_the_write_it_followed_takes_the_first_later_one() -> None:
     late = _exchange(1, "GET", STRATEGY, 1)
-    played = _played(_exchange(0, "DELETE", STEPS + "/1", 0), late)
-    assert played.take(late.key(), write=False) is None
+    later = _exchange(3, "GET", STRATEGY, 2)
+    played = _played(
+        _exchange(0, "DELETE", STEPS + "/1", 0),
+        late,
+        _exchange(2, "DELETE", STEPS + "/2", 1),
+        later,
+    )
+
+    assert played.take(late.key(), write=False) == late
+
+
+def test_a_read_with_no_recording_is_a_miss() -> None:
+    played = _played(_exchange(0, "DELETE", STEPS + "/1", 0))
+
+    assert played.take(_exchange(1, "GET", STRATEGY, 0).key(), write=False) is None
 
 
 def test_concurrent_reads_of_two_keys_match_by_key() -> None:

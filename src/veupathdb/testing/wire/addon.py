@@ -67,6 +67,7 @@ _OPENAI_REFUSAL: JSONObject = {
 _CURRENT_USER = re.compile(f"{re.escape(CURRENT_USER_PATH)}$")
 _JSON = {"content-type": "application/json"}
 _METHOD: TypeAdapter[Method] = TypeAdapter(Method)
+_ANSWERED = range(200, 300)
 
 
 def cassette_email(cassette: str) -> str:
@@ -241,8 +242,7 @@ class WireAddon:
         if self.mode == "record":
             self._active = None
             if not end.keep:
-                self._recorded.pop(end.cassette, None)
-                self._secrets.pop(end.cassette, None)
+                self._keep_shared_reads(end.cassette)
                 return _json(200, {"written": False})
             try:
                 self._write(end.cassette)
@@ -252,6 +252,26 @@ class WireAddon:
         misses = self._misses.pop(end.cassette, [])
         unsent = self._played_for(end.cassette).unsent_writes()
         return _json(200, self._outcome(end.cassette, misses, unsent))
+
+    def _keep_shared_reads(self, cassette: str) -> None:
+        seen = self._recorded.pop(cassette, [])
+        secrets = self._secrets.pop(cassette, set())
+        shared = [
+            item
+            for item in seen
+            if item.exchange.status in _ANSWERED
+            and answers_every_test(item.exchange.method, item.exchange.path)
+        ]
+        if not shared:
+            return
+        self._keep_secrets(STACK, secrets)
+        stack = self._recorded.setdefault(STACK, [])
+        epoch = self._writes.get(STACK, 0)
+        for item in shared:
+            exchange = item.exchange.model_copy(
+                update={"seq": len(stack), "epoch": epoch}
+            )
+            stack.append(_Seen(exchange=exchange, response=item.response))
 
     def _finish(self) -> http.Response:
         if self.mode == "replay":

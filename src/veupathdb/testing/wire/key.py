@@ -16,6 +16,7 @@ _DATETIME = re.compile(
     r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"
 )
 _BOUNDARY = re.compile(rb"\A--([!-~]{1,70})\r\n")
+_EDA_STUDY_LIST = "/eda/studies"
 
 
 def _constant(value: JSONValue) -> JSONValue:
@@ -53,7 +54,7 @@ def exchange_key(
 
 
 def answers_every_test(method: str, path: str) -> bool:
-    if method == "GET" and path.endswith("/app"):
+    if method == "GET" and (path.endswith("/app") or path == _EDA_STUDY_LIST):
         return True
     before, service, rest = path.partition("/service")
     if not service or not before:

@@ -302,6 +302,33 @@ def test_a_site_definition_another_test_recorded_is_answered(store: WireStore) -
     assert answered_json(made) == {"urlSegment": "gene"}
 
 
+def test_a_study_list_another_test_recorded_is_answered(store: WireStore) -> None:
+    _recorded(
+        store,
+        "feature@plasmodb/b.spec.ts/other-1",
+        (_exchange(0, "GET", "/eda/studies"), b'{"studies": []}'),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "GET", "/eda/studies")
+
+    assert answered_json(made) == {"studies": []}
+
+
+def test_a_study_another_test_read_is_still_refused(store: WireStore) -> None:
+    path = "/eda/studies/STUDY_1/entities/ENT_1/count"
+    _recorded(
+        store,
+        "feature@plasmodb/b.spec.ts/other-1",
+        (_exchange(0, "POST", path, '{"filters": []}'), b'{"count": 3}'),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "POST", path, b'{"filters": []}')
+
+    assert answer(made).status_code == 418
+
+
 def test_a_session_page_the_stack_recorded_is_answered(store: WireStore) -> None:
     path = "/plasmo.qa/app"
     _recorded(

@@ -130,6 +130,28 @@ def test_a_failed_test_is_not_written(tmp_path: Path) -> None:
     assert WireStore(tmp_path).read_cassette(CASSETTE) is None
 
 
+def test_a_failed_test_keeps_the_reads_every_test_is_answered(tmp_path: Path) -> None:
+    addon = _recorder(tmp_path)
+    addon.request(control("POST", "begin", {"cassette": CASSETTE}))
+    _round_trip(addon, "GET", "/eda/studies", 200, {"studies": [], "owner": EMAIL})
+    _round_trip(addon, "GET", "/eda/permissions", 200, {"perDataset": {}})
+    _round_trip(addon, "GET", f"{SERVICE}/record-types/gene", 500, {"error": "down"})
+    addon.request(control("POST", "end", {"cassette": CASSETTE, "keep": False}))
+    addon.request(control("POST", "finish"))
+
+    store = WireStore(tmp_path)
+    stack = store.read_cassette(STACK)
+    assert stack is not None
+    assert [e.path for e in stack.exchanges] == [SERVICE, "/eda/studies"]
+    response = stack.exchanges[1].response
+    assert response is not None
+    assert json.loads(store.read_body(response)) == {
+        "studies": [],
+        "owner": ACCOUNT_EMAIL,
+    }
+    assert store.read_cassette(CASSETTE) is None
+
+
 def test_a_recorder_that_never_saw_the_account_writes_nothing(tmp_path: Path) -> None:
     addon = WireAddon(
         "record", WireStore(tmp_path), frozenset({PLASMO}), signer=_Signer()

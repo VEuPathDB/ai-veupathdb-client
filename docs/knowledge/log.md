@@ -1,5 +1,15 @@
 # Knowledge log
 
+## 2026-11-30 - 0.9.0b27: a read is answered whatever order the writes came in
+
+- A read sent before a write it followed in its recording takes the first later recording
+  of it, so a background job whose read overtakes another task's write no longer misses.
+- The EDA study list is answered from any recording of it: a host that holds it for the
+  process reads it once, in whichever test comes first.
+- A test the recorder drops keeps the reads every test is answered from in the stack
+  recording, so a read a process holds is not lost with the test that first sent it.
+- `veupathdb-py` is 0.9.0b27.
+
 ## 2026-11-30 - 0.9.0b26: a replay is the same in every order
 
 - Replay keys a step id as the request that created it, so a tree whose two identical

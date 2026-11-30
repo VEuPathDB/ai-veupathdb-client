@@ -128,7 +128,9 @@ class Played:
             self._read[key, self.epoch] = taken + 1
             return at_epoch[min(taken, len(at_epoch) - 1)]
         before = [e for e in recorded if e.epoch < self.epoch]
-        return before[-1] if before else None
+        if before:
+            return before[-1]
+        return recorded[0] if recorded else None
 
     def knows(self, key: str) -> bool:
         return key in self._writes or key in self._reads
