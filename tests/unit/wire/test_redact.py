@@ -182,3 +182,11 @@ def test_a_recording_of_each_variant_is_redacted_or_refused(
     except LeakError:
         return
     assert GUARD.leaks(store.read_body(sha)) == []
+
+
+def test_a_watched_secret_is_refused_but_not_redacted() -> None:
+    guard = Redactor(IDENTITY, secrets=[SESSION], watched=["opaque-token-value"])
+    body = b'{"a": "' + SESSION.encode() + b'", "b": "opaque-token-value"}'
+
+    assert guard.body(body) == b'{"a": "wire-redacted", "b": "opaque-token-value"}'
+    assert guard.leaks(b'{"b": "Opaque-Token-Value"}') == ["secret"]

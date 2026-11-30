@@ -27,7 +27,7 @@ keeps per login, and the session a new login opens, are in every test's recordin
 | `changes_user_state` (`wdk/_http.py`) | the closed write set: `PUT`, `PATCH`, `DELETE`, and the creates the clients send with `idempotent=False`, the EDA analysis create and the VDI upload. Every other `POST` is a read. |
 | `replay` | per key, writes in order and reads at the current write epoch; a poll repeats the last read of its epoch, and a read with none at its epoch takes the last one before it. |
 | `addon` | the proxy. A token's `e2e_cassette` claim names the recording set; a request with no registered token reads `stack`. It answers `/users/current`, the OAuth JWKS (from a P-521 key made at start) and the OpenAI host itself, and never records them. |
-| `redact` | every account value and every credential is replaced before a write, and a guard that shares no pattern with the redactor refuses to write a recording in which any of them is still found, in any encoding. |
+| `redact` | every account value and every credential a test's own requests and answers carried is replaced before that test is written, and a guard that shares no pattern with the redactor refuses to write a recording in which any account value or any credential the run has seen is still found, in any encoding. |
 | `refresh` | re-sends each recording to the site, maps every id a write minted into later requests, writes a consistent new set and a drift report. |
 
 A request with no recording is answered with `418` and `X-Wire-Miss: 1`. WDK never sends 418, so

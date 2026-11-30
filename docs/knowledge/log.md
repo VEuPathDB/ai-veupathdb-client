@@ -1,5 +1,13 @@
 # Knowledge log
 
+## 2026-11-30 - 0.9.0b23: a test is redacted with its own credentials
+
+- A recording proxy redacts each test with the credentials that test carried, and its
+  guard still refuses any credential the run has seen, so the cost of a write no longer
+  grows with the tests recorded before it
+  (`decisions/a-wire-replays-what-wdk-answered.md`).
+- `veupathdb-py` is 0.9.0b23.
+
 ## 2026-11-29 - 0.9.0b22: each recorded test signs in anew
 
 - A recording proxy signs the test account in at each test's `begin` and returns that

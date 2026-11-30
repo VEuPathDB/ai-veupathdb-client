@@ -111,8 +111,14 @@ def _redact_pairs(match: re.Match[bytes]) -> bytes:
 
 
 class Redactor:
-    def __init__(self, identity: Identity, secrets: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        identity: Identity,
+        secrets: Iterable[str] = (),
+        watched: Iterable[str] = (),
+    ) -> None:
         self._identity = identity
+        self._watched = frozenset(secret for secret in watched if secret)
         self._user_id = re.compile(_word(str(identity.user_id).encode()))
         named = (
             (identity.email, _email, ACCOUNT_EMAIL),
@@ -158,7 +164,7 @@ class Redactor:
             ("last name", identity.last_name),
             ("organization", identity.organization),
             ("user id", str(identity.user_id)),
-            *(("secret", secret) for secret in self._secrets),
+            *(("secret", secret) for secret in self._watched | self._secrets.keys()),
         )
         found = [
             label

@@ -1,11 +1,12 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 from mitmproxy import http
 from tests.unit.wire._flows import PLASMO, SERVICE, answer, answered_json, control, flow
 
-from veupathdb.testing.wire import ACCOUNT_EMAIL, FAKE_USER_ID, STACK, WireStore
+from veupathdb.testing.wire import ACCOUNT_EMAIL, FAKE_USER_ID, STACK, WireStore, redact
 from veupathdb.testing.wire.addon import WireAddon
 from veupathdb.testing.wire.signing import SigningKey
 
@@ -236,3 +237,60 @@ def test_the_proxys_own_answers_are_never_recorded(tmp_path: Path) -> None:
     stack = WireStore(tmp_path).read_cassette(STACK)
     assert stack is not None
     assert {exchange.host for exchange in stack.exchanges} == {PLASMO}
+
+
+def _one_test(
+    addon: WireAddon, cassette: str, session: str, echo: str
+) -> http.HTTPFlow:
+    addon.request(control("POST", "begin", {"cassette": cassette}))
+    made = flow(
+        "GET",
+        f"https://{PLASMO}{SERVICE}/x",
+        b"",
+        {"cookie": f"Authorization={TOKEN}; JSESSIONID={session}"},
+    )
+    addon.request(made)
+    made.response = http.Response.make(200, json.dumps({"echo": echo}).encode(), {})
+    addon.response(made)
+    end = control("POST", "end", {"cassette": cassette})
+    addon.request(end)
+    return end
+
+
+def test_a_secret_of_an_earlier_test_is_refused_in_a_later_one(tmp_path: Path) -> None:
+    addon = _recorder(tmp_path)
+    first = _one_test(addon, CASSETTE, "FIRSTSESSION1234", "nothing")
+    later = _one_test(addon, f"{CASSETTE}-2", "LATERSESSION5678", "firstsession1234")
+
+    assert answered_json(first) == {"written": True}
+    assert answer(later).status_code == 500
+    outcome = answered_json(later)
+    assert isinstance(outcome, dict)
+    assert "secret" in outcome["error"]
+    assert WireStore(tmp_path).read_cassette(f"{CASSETTE}-2") is None
+
+
+def test_a_test_is_redacted_with_the_secrets_it_carried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    addon = _recorder(tmp_path)
+    for n in range(30):
+        _one_test(addon, f"{CASSETTE}-{n}", f"EARLIERSESSION{n:04d}", "nothing")
+    compiled: list[str] = []
+    real = redact._secret
+
+    def counted(secret: str) -> re.Pattern[bytes]:
+        compiled.append(secret)
+        return real(secret)
+
+    monkeypatch.setattr(redact, "_secret", counted)
+    end = _one_test(addon, f"{CASSETTE}-last", "LASTSESSION00001", "lastsession00001")
+
+    assert answered_json(end) == {"written": True}
+    assert "LASTSESSION00001" in compiled
+    assert not any(secret.startswith("EARLIERSESSION") for secret in compiled)
+    cassette = WireStore(tmp_path).read_cassette(f"{CASSETTE}-last")
+    assert cassette is not None
+    response = cassette.exchanges[0].response
+    assert response is not None
+    assert WireStore(tmp_path).read_body(response) == b'{"echo": "wire-redacted"}'

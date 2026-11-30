@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -167,7 +167,8 @@ class WireAddon:
         self._writes: dict[str, int] = {}
         self._builds: dict[str, int] = {}
         self._identity: Identity | None = None
-        self._secrets: set[str] = set()
+        self._secrets: dict[str, set[str]] = {}
+        self._watched: set[str] = set()
 
     def _allowed(self, host: str) -> bool:
         return host in self.hosts or host in {self.oauth_host, OPENAI_HOST}
@@ -213,8 +214,8 @@ class WireAddon:
     def _begin(self, begin: _Begin) -> http.Response:
         if self._signer is not None:
             token = self._signer()
-            self._secrets.add(token)
             self._active = begin.cassette
+            self._keep_secrets(begin.cassette, [token])
             self._recorded[begin.cassette] = []
             self._writes[begin.cassette] = 0
             return _json(200, {"cassette": begin.cassette, "token": token})
@@ -227,6 +228,7 @@ class WireAddon:
             self._active = None
             if not end.keep:
                 self._recorded.pop(end.cassette, None)
+                self._secrets.pop(end.cassette, None)
                 return _json(200, {"written": False})
             try:
                 self._write(end.cassette)
@@ -369,12 +371,26 @@ class WireAddon:
             },
         }
 
+    def _cassette_of(self, credential: Credential) -> str:
+        if credential == "registered" and self._active is not None:
+            return self._active
+        return STACK
+
+    def _keep_secrets(self, cassette: str, secrets: Iterable[str]) -> None:
+        kept = {secret for secret in secrets if secret}
+        self._secrets.setdefault(cassette, set()).update(kept)
+        self._watched.update(kept)
+
     def _note_secrets(self, request: http.Request) -> None:
         token = _token(request)
-        if token:
-            self._secrets.add(token)
-        self._secrets.update(request.headers.get_all("auth-key"))
-        self._secrets.update(value for _, value in request.cookies.items(multi=True))
+        self._keep_secrets(
+            self._cassette_of(_credential(token)),
+            [
+                token or "",
+                *request.headers.get_all("auth-key"),
+                *(value for _, value in request.cookies.items(multi=True)),
+            ],
+        )
 
     def _skipped(self, request: http.Request, credential: Credential) -> bool:
         host = request.pretty_host
@@ -392,16 +408,17 @@ class WireAddon:
         token = _token(request)
         credential = _credential(token)
         content = response.content or b""
-        self._secrets.update(
-            cookie.split(";", 1)[0].partition("=")[2]
-            for cookie in response.headers.get_all("set-cookie")
+        cassette = self._cassette_of(credential)
+        self._keep_secrets(
+            cassette,
+            (
+                cookie.split(";", 1)[0].partition("=")[2]
+                for cookie in response.headers.get_all("set-cookie")
+            ),
         )
         self._learn(request, credential, content)
         if self._skipped(request, credential):
             return
-        cassette = STACK
-        if credential == "registered" and self._active is not None:
-            cassette = self._active
         path = urlsplit(request.path).path
         seen = self._recorded.setdefault(cassette, [])
         writes = self._writes.get(cassette, 0)
@@ -462,7 +479,9 @@ class WireAddon:
         if self._identity is None:
             msg = "the recorder saw no answer naming the account, so it cannot redact"
             raise LeakError(msg)
-        redactor = Redactor(self._identity, self._secrets)
+        redactor = Redactor(
+            self._identity, self._secrets.pop(cassette, set()), watched=self._watched
+        )
         store = WireStore(self.store.root, guard=redactor)
         exchanges = []
         for item in seen:
