@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: A turn reads once, and a definition is kept for an hour
-description: A site client keeps each search definition and record type it reads for an hour under the login that asked. Inside turn_reads it sends a strategy read and a step's standard report once until the turn writes to the account or reads fresh, and a search's context read, refresh and report once for the turn. A timed strategy cache, a holder in each caller, and the read-once scope were rejected.
+description: A site client keeps each search definition, search list and record type it reads for an hour under the login that asked. Inside turn_reads it sends a strategy read and a step's standard report once until the turn writes to the account or reads fresh, and a search's context read, refresh and report once for the turn. A timed strategy cache, a holder in each caller, and the read-once scope were rejected.
 tags: [wdk, http, load, strategy]
 generated: { by: claude-code/opus-5.5, at: 2026-11-25T00:00:00Z }
 verified: { by: claude-code/opus-5.5, at: 2026-11-25T00:00:00Z }
@@ -15,8 +15,9 @@ names which reads those are and the model each one answers, and the key is the s
 login token's hash, the method, the path and the exact parameters and body. An answer is
 kept only when it parses as that model, so an empty or unreadable answer is read again.
 
-- **Definitions, for an hour.** `GET /record-types/{type}` and
-  `GET /record-types/{type}/searches/{name}` change only with a site release. One store
+- **Definitions, for an hour.** `GET /record-types/{type}`,
+  `GET /record-types/{type}/searches` and `GET /record-types/{type}/searches/{name}`
+  change only with a site release, and `boolean_search` reads its names from them. One store
   per process (`held_reads.definitions()`) keeps what every site client read for
   `DEFINITION_SECONDS` on the event loop's clock, under the login that asked
   ([WDK-VOCAB-008](../wdk/rules/parameters-and-vocabularies.md)). It keeps at most

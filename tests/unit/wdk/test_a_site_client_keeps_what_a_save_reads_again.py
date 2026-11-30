@@ -1,5 +1,5 @@
-"""The site client keeps the user id each token names and each boolean search, so
-the strategy APIs a host builds per call read them from WDK once."""
+"""The site client keeps the user id each token names, and each login keeps its
+boolean search, so the strategy APIs a host builds per call read them from WDK once."""
 
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ async def test_two_strategy_apis_of_one_site_read_the_boolean_search_once(
 @pytest.mark.skipif(
     needs_qa_recording("wdk/search_boolean_transcript.json"), reason=NEEDS_QA_RECORDING
 )
-async def test_each_site_client_reads_its_own_boolean_search(
+async def test_each_login_reads_its_own_boolean_search(
     site: respx.MockRouter,
 ) -> None:
     details = load_recorded("search_boolean_transcript").json_body()
@@ -138,9 +138,11 @@ async def test_each_site_client_reads_its_own_boolean_search(
     site.get(f"{_SERVICE}/record-types/transcript/searches/{_BOOLEAN}").mock(
         return_value=httpx.Response(200, json=details)
     )
+    client = VEuPathDBClient(_SERVICE, site_id="plasmodb")
 
-    await VEuPathDBClient(_SERVICE, site_id="plasmodb").boolean_search("transcript")
-    await VEuPathDBClient(_SERVICE, site_id="plasmodb").boolean_search("transcript")
+    for token in ("boolean-of-cy", "boolean-of-di", "boolean-of-cy"):
+        for _ in _as(token):
+            await StrategyAPI(client).client.boolean_search("transcript")
 
     assert listed.call_count == 2
 

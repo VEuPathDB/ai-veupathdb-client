@@ -73,7 +73,6 @@ class SearchEndpoints:
     supplies the get and post methods."""
 
     base_url: str
-    _boolean_searches: dict[str, BooleanSearch]
 
     async def get(self, path: str, params: JSONObject | None = None) -> JsonValue:
         """The HTTP client supplies this method at runtime."""
@@ -115,9 +114,6 @@ class SearchEndpoints:
         return _validate_list(raw, _SEARCH_ADAPTER)
 
     async def boolean_search(self, record_type: str) -> BooleanSearch:
-        held = self._boolean_searches.get(record_type)
-        if held is not None:
-            return held
         name = next(
             (
                 search.url_segment
@@ -132,14 +128,12 @@ class SearchEndpoints:
         params = (
             await self.get_search_details(record_type, name)
         ).search_data.param_names
-        found = BooleanSearch(
+        return BooleanSearch(
             search_name=name,
             left_param=_named(params, BOOLEAN_LEFT_OPERAND_PREFIX, record_type),
             right_param=_named(params, BOOLEAN_RIGHT_OPERAND_PREFIX, record_type),
             operator_param=_named(params, BOOLEAN_OPERATOR_PARAM, record_type),
         )
-        self._boolean_searches[record_type] = found
-        return found
 
     async def get_search_details(
         self,

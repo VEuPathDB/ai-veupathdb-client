@@ -34,7 +34,6 @@ from veupathdb.wdk._observability import (
     wdk_retry_logger,
 )
 from veupathdb.wdk._search_names import SearchNames, search_kind
-from veupathdb.wdk._searches import BooleanSearch
 from veupathdb.wdk.delayed_result import (
     WDKDelayedResultError,
     is_delayed_result,
@@ -257,7 +256,6 @@ class HTTPClient:
         self._transport = transport
         self._client_lock = asyncio.Lock()
         self._user_ids: dict[str, str] = {}
-        self._boolean_searches: dict[str, BooleanSearch] = {}
         # The JSESSIONID cookie in the shared jar is scoped to one identity.
         # A change of token requires a new session.
         self._initialized_for_token: str | None = None

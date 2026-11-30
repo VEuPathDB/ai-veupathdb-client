@@ -19,6 +19,7 @@ from veupathdb.json_types import JSONObject
 from veupathdb.wdk.wdk_models import (
     WDKAnswer,
     WDKRecordType,
+    WDKSearch,
     WDKSearchResponse,
     WDKStrategyDetails,
 )
@@ -28,6 +29,7 @@ DEFINITION_SECONDS = 60 * 60
 DEFINITION_BYTES = 64 * 1024 * 1024
 
 _RECORD_TYPE = re.compile(r"^/record-types/[^/]+$")
+_SEARCHES = re.compile(r"^/record-types/[^/]+/searches$")
 _SEARCH = re.compile(r"^/record-types/[^/]+/searches/[^/]+$")
 _REFRESH = re.compile(
     r"^/record-types/[^/]+/searches/[^/]+/refreshed-dependent-params$"
@@ -57,6 +59,7 @@ class HeldRead:
 
 _HELD: tuple[tuple[str, re.Pattern[str], HeldRead], ...] = (
     ("GET", _RECORD_TYPE, HeldRead("definition", TypeAdapter(WDKRecordType))),
+    ("GET", _SEARCHES, HeldRead("definition", TypeAdapter(list[WDKSearch]))),
     ("GET", _SEARCH, HeldRead("definition", TypeAdapter(WDKSearchResponse))),
     ("GET", _STRATEGY, HeldRead("account", TypeAdapter(WDKStrategyDetails))),
     ("POST", _SEARCH, HeldRead("site", TypeAdapter(WDKSearchResponse))),

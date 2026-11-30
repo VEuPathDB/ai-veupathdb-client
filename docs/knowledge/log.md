@@ -1,5 +1,13 @@
 # Knowledge log
 
+## 2026-11-30 - 0.9.0b24: a search list is a definition of the login
+
+- `GET /record-types/{type}/searches` is a definition, kept for an hour under the login
+  that asked, and `boolean_search` keeps nothing of its own, so a login that never read
+  the list reads it again
+  (`decisions/a-turn-reads-once-and-a-definition-is-kept-for-a-time.md`).
+- `veupathdb-py` is 0.9.0b24.
+
 ## 2026-11-30 - 0.9.0b23: a test is redacted with its own credentials
 
 - A recording proxy redacts each test with the credentials that test carried, and its

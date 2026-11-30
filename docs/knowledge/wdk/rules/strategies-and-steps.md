@@ -167,8 +167,9 @@ The trap is that a step's `recordClassName` is the record class's **url segment*
 [not its full name](https://github.com/VEuPathDB/WDK/blob/e534d2e6a5119165e1742c7a9e07a371217ddda5/Service/src/main/java/org/gusdb/wdk/service/formatter/StepFormatter.java#L86-L90).
 There is no string transformation from one to the other; the pairing is site model data. So
 the operand names cannot be constructed from anything on the step and must be read from the
-boolean search's own parameter list, which is what `boolean_search` does. The site client
-keeps the answer per record type, so a strategy API built for each call reads it once.
+boolean search's own parameter list, which is what `boolean_search` does. Both of its reads
+are definitions kept for an hour under the login that asked, so a strategy API built for
+each call reads them once per login.
 
 The operator's accepted values are the vocabulary **terms**, and four of the six differ
 from their display labels because
