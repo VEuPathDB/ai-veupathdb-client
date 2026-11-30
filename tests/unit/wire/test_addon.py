@@ -315,7 +315,7 @@ def test_a_study_list_another_test_recorded_is_answered(store: WireStore) -> Non
     assert answered_json(made) == {"studies": []}
 
 
-def test_a_study_another_test_read_is_still_refused(store: WireStore) -> None:
+def test_a_study_count_another_test_read_is_answered(store: WireStore) -> None:
     path = "/eda/studies/STUDY_1/entities/ENT_1/count"
     _recorded(
         store,
@@ -326,7 +326,21 @@ def test_a_study_another_test_read_is_still_refused(store: WireStore) -> None:
 
     made = _send(addon, "POST", path, b'{"filters": []}')
 
-    assert answer(made).status_code == 418
+    assert answered_json(made) == {"count": 3}
+
+
+def test_a_study_another_test_read_is_answered(store: WireStore) -> None:
+    path = "/eda/studies/STUDY_1"
+    _recorded(
+        store,
+        "feature@plasmodb/b.spec.ts/other-1",
+        (_exchange(0, "GET", path), b'{"study": {"id": "STUDY_1"}}'),
+    )
+    addon = _replay(store)
+
+    made = _send(addon, "GET", path)
+
+    assert answered_json(made) == {"study": {"id": "STUDY_1"}}
 
 
 def test_a_session_page_the_stack_recorded_is_answered(store: WireStore) -> None:
@@ -432,3 +446,112 @@ def test_a_tree_of_other_steps_is_still_a_miss(store: WireStore) -> None:
     )
 
     assert answer(made).status_code == 418
+
+
+def _two_combines(store: WireStore) -> None:
+    strategies = f"{SERVICE}/users/{FAKE_USER_ID}/strategies"
+    combine = '{"searchName": "boolean_question", "searchConfig": {"parameters": {}}}'
+    answer_of = '{"pagination": {"offset": 0, "numRecords": 9}}'
+    _recorded(
+        store,
+        CASSETTE,
+        (_exchange(0, "POST", STEPS, '{"searchName": "A"}'), b'{"id": 11}'),
+        (_exchange(1, "POST", STEPS, '{"searchName": "B"}', epoch=1), b'{"id": 12}'),
+        (_exchange(2, "POST", STEPS, combine, epoch=2), b'{"id": 21}'),
+        (_exchange(3, "POST", STEPS, combine, epoch=3), b'{"id": 22}'),
+        (
+            _exchange(
+                4,
+                "POST",
+                strategies,
+                '{"stepTree": {"stepId": 21, "primaryInput": {"stepId": 11}}}',
+                epoch=4,
+            ),
+            b'{"id": 40}',
+        ),
+        (
+            _exchange(
+                5,
+                "POST",
+                strategies,
+                '{"stepTree": {"stepId": 22, "primaryInput": {"stepId": 12}}}',
+                epoch=5,
+            ),
+            b'{"id": 41}',
+        ),
+        (
+            _exchange(6, "POST", f"{STEPS}/21/reports/standard", answer_of, epoch=6),
+            b'{"of": "A"}',
+        ),
+        (
+            _exchange(7, "POST", f"{STEPS}/22/reports/standard", answer_of, epoch=6),
+            b'{"of": "B"}',
+        ),
+        (_exchange(8, "DELETE", f"{STEPS}/21", epoch=6), b""),
+        (_exchange(9, "DELETE", f"{STEPS}/22", epoch=7), b""),
+    )
+
+
+def test_two_identical_combines_are_told_apart_by_their_inputs(
+    store: WireStore,
+) -> None:
+    _two_combines(store)
+    strategies = f"{SERVICE}/users/{FAKE_USER_ID}/strategies"
+    combine = b'{"searchName": "boolean_question", "searchConfig": {"parameters": {}}}'
+    answer_of = b'{"pagination": {"offset": 0, "numRecords": 9}}'
+    addon = _replay(store)
+
+    _send(addon, "POST", STEPS, b'{"searchName": "A"}')
+    _send(addon, "POST", STEPS, b'{"searchName": "B"}')
+    _send(addon, "POST", STEPS, combine)
+    _send(addon, "POST", STEPS, combine)
+    of_b = _send(
+        addon,
+        "POST",
+        strategies,
+        b'{"stepTree": {"stepId": 21, "primaryInput": {"stepId": 12}}}',
+    )
+    of_a = _send(
+        addon,
+        "POST",
+        strategies,
+        b'{"stepTree": {"stepId": 22, "primaryInput": {"stepId": 11}}}',
+    )
+    read_b = _send(addon, "POST", f"{STEPS}/21/reports/standard", answer_of)
+    read_a = _send(addon, "POST", f"{STEPS}/22/reports/standard", answer_of)
+    _send(addon, "DELETE", f"{STEPS}/22")
+    _send(addon, "DELETE", f"{STEPS}/21")
+    end = control("POST", "end", {"cassette": CASSETTE})
+    addon.request(end)
+
+    assert answered_json(of_b) == {"id": 41}
+    assert answered_json(of_a) == {"id": 40}
+    assert answered_json(read_b) == {"of": "B"}
+    assert answered_json(read_a) == {"of": "A"}
+    assert answered_json(end) == {"misses": [], "unsent": [], "report": ""}
+
+
+def test_a_rewound_test_forgets_the_trees_its_last_run_sent(store: WireStore) -> None:
+    strategies = f"{SERVICE}/users/{FAKE_USER_ID}/strategies"
+    combine = '{"searchName": "boolean_question"}'
+    tree = '{"stepTree": {"stepId": 21, "primaryInput": {"stepId": 11}}}'
+    _recorded(
+        store,
+        CASSETTE,
+        (_exchange(0, "POST", STEPS, '{"searchName": "A"}'), b'{"id": 11}'),
+        (_exchange(1, "POST", STEPS, combine, epoch=1), b'{"id": 21}'),
+        (_exchange(2, "GET", f"{STEPS}/21", epoch=2), b'{"placed": false}'),
+        (_exchange(3, "POST", strategies, tree, epoch=2), b'{"id": 40}'),
+        (_exchange(4, "GET", f"{STEPS}/21", epoch=3), b'{"placed": true}'),
+    )
+    addon = _replay(store)
+    _send(addon, "POST", STEPS, b'{"searchName": "A"}')
+    _send(addon, "POST", STEPS, combine.encode())
+    _send(addon, "POST", strategies, tree.encode())
+    addon.request(control("POST", "begin", {"cassette": CASSETTE}))
+    _send(addon, "POST", STEPS, b'{"searchName": "A"}')
+    _send(addon, "POST", STEPS, combine.encode())
+
+    read = _send(addon, "GET", f"{STEPS}/21")
+
+    assert answered_json(read) == {"placed": False}

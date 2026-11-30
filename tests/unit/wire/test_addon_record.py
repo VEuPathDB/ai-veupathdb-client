@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from mitmproxy import http
+from mitmproxy.flow import Error
 from tests.unit.wire._flows import PLASMO, SERVICE, answer, answered_json, control, flow
 
 from veupathdb.testing.wire import ACCOUNT_EMAIL, FAKE_USER_ID, STACK, WireStore, redact
@@ -316,3 +317,48 @@ def test_a_test_is_redacted_with_the_secrets_it_carried(
     response = cassette.exchanges[0].response
     assert response is not None
     assert WireStore(tmp_path).read_body(response) == b'{"echo": "wire-redacted"}'
+
+
+def test_a_test_with_a_request_the_site_never_answered_is_not_written(
+    tmp_path: Path,
+) -> None:
+    addon = _recorder(tmp_path)
+    addon.request(control("POST", "begin", {"cassette": CASSETTE}))
+    _round_trip(addon, "GET", f"{SERVICE}/users/{REAL_ID}/steps/7", 200, {"id": 7})
+    lost = flow(
+        "POST",
+        f"https://{PLASMO}{SERVICE}/users/{REAL_ID}/steps",
+        b'{"searchName": "GenesByTaxon"}',
+        AUTH,
+    )
+    addon.request(lost)
+    lost.error = Error("Connection reset by peer")
+    addon.error(lost)
+    end = control("POST", "end", {"cassette": CASSETTE, "keep": True})
+    addon.request(end)
+
+    assert answered_json(end) == {
+        "written": False,
+        "report": (
+            f"WDK record: 1 request had no answer from the site ({CASSETTE}).\n"
+            f"  POST {PLASMO} {SERVICE}/users/{FAKE_USER_ID}/steps\n"
+            "    Connection reset by peer"
+        ),
+    }
+    assert WireStore(tmp_path).read_cassette(CASSETTE) is None
+
+
+def test_a_request_no_test_sent_that_the_site_never_answered_is_ignored(
+    tmp_path: Path,
+) -> None:
+    addon = _recorder(tmp_path)
+    lost = flow("GET", f"https://{PLASMO}{SERVICE}/record-types", b"")
+    addon.request(lost)
+    lost.error = Error("Connection reset by peer")
+    addon.error(lost)
+    addon.request(control("POST", "begin", {"cassette": CASSETTE}))
+    _round_trip(addon, "GET", f"{SERVICE}/users/{REAL_ID}/steps/7", 200, {"id": 7})
+    end = control("POST", "end", {"cassette": CASSETTE, "keep": True})
+    addon.request(end)
+
+    assert answered_json(end) == {"written": True}

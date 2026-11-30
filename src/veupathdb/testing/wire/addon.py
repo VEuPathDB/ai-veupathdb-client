@@ -43,7 +43,6 @@ from veupathdb.testing.wire.replay import (
     Played,
     nearest_difference,
     render_misses,
-    sent_key,
 )
 from veupathdb.testing.wire.signing import SigningKey, token_claims
 from veupathdb.testing.wire.stack import merge_stack
@@ -154,6 +153,15 @@ class _Created(BaseModel):
 _CREATED = TypeAdapter(_Created)
 
 
+class _Unanswered(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    method: str
+    host: str
+    path: str
+    error: str
+
+
 class WireAddon:
     def __init__(
         self,
@@ -184,6 +192,7 @@ class WireAddon:
         self._identity: Identity | None = None
         self._secrets: dict[str, set[str]] = {}
         self._watched: set[str] = set()
+        self._unanswered: dict[str, list[_Unanswered]] = {}
 
     def _allowed(self, host: str) -> bool:
         return host in self.hosts or host in {self.oauth_host, OPENAI_HOST}
@@ -201,6 +210,22 @@ class WireAddon:
             self._note_secrets(request)
             return
         flow.response = self._answer(flow)
+
+    def error(self, flow: http.HTTPFlow) -> None:
+        request = flow.request
+        if self.mode != "record" or request.pretty_host not in self.hosts:
+            return
+        cassette = self._cassette_of(_credential(_token(request)))
+        if cassette == STACK or flow.response is not None:
+            return
+        self._unanswered.setdefault(cassette, []).append(
+            _Unanswered(
+                method=request.method,
+                host=request.pretty_host,
+                path=urlsplit(request.path).path,
+                error=flow.error.msg if flow.error is not None else "",
+            )
+        )
 
     def response(self, flow: http.HTTPFlow) -> None:
         if (
@@ -233,6 +258,7 @@ class WireAddon:
             self._keep_secrets(begin.cassette, [token])
             self._recorded[begin.cassette] = []
             self._writes[begin.cassette] = 0
+            self._unanswered[begin.cassette] = []
             return _json(200, {"cassette": begin.cassette, "token": token})
         self._played_for(begin.cassette).rewind()
         self._misses[begin.cassette] = []
@@ -241,6 +267,11 @@ class WireAddon:
     def _end(self, end: _End) -> http.Response:
         if self.mode == "record":
             self._active = None
+            unanswered = self._unanswered.pop(end.cassette, [])
+            if unanswered:
+                report = self._unanswered_report(end.cassette, unanswered)
+                self._keep_shared_reads(end.cassette)
+                return _json(200, {"written": False, "report": report})
             if not end.keep:
                 self._keep_shared_reads(end.cassette)
                 return _json(200, {"written": False})
@@ -252,6 +283,22 @@ class WireAddon:
         misses = self._misses.pop(end.cassette, [])
         unsent = self._played_for(end.cassette).unsent_writes()
         return _json(200, self._outcome(end.cassette, misses, unsent))
+
+    def _unanswered_report(self, cassette: str, unanswered: list[_Unanswered]) -> str:
+        shown = (
+            Redactor(self._identity, self._secrets.get(cassette, set())).path
+            if self._identity is not None
+            else str
+        )
+        count = len(unanswered)
+        requests = "request" if count == 1 else "requests"
+        lines = [
+            f"WDK record: {count} {requests} had no answer from the site ({cassette})."
+        ]
+        for lost in unanswered:
+            lines.append(f"  {lost.method} {lost.host} {shown(lost.path)}")
+            lines.append(f"    {shown(lost.error)}")
+        return "\n".join(lines)
 
     def _keep_shared_reads(self, cassette: str) -> None:
         seen = self._recorded.pop(cassette, [])
@@ -389,13 +436,8 @@ class WireAddon:
             flags=re.IGNORECASE,
         )
         played = self._played_for(cassette)
-        key = sent_key(
-            request.pretty_host,
-            request.method,
-            path,
-            _query(request),
-            body,
-            played.signs,
+        key = played.sent(
+            request.pretty_host, request.method, path, _query(request), body
         )
         write = changes_user_state(request.method, path)
         exchange = played.take(key, write=write)

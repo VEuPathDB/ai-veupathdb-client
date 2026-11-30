@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import defaultdict
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.key import canonical_body, exchange_key
@@ -30,6 +31,52 @@ class Miss(BaseModel):
 
 _STEP_ID_KEYS = frozenset({"stepId", "rootStepId"})
 _STEP_IN_PATH = re.compile(r"(/steps/)(\d+)")
+_TREE_WRITE = re.compile(r"/users/[^/]+/strategies(?:/[^/]+/step-tree)?$")
+
+
+class _Node(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    step_id: int = Field(alias="stepId")
+    primary_input: _Node | None = Field(default=None, alias="primaryInput")
+    secondary_input: _Node | None = Field(default=None, alias="secondaryInput")
+
+
+class _TreeWrite(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    step_tree: _Node | None = Field(default=None, alias="stepTree")
+
+
+def _placed(node: _Node, created: Mapping[int, str], signs: dict[int, str]) -> str:
+    own = created.get(node.step_id, str(node.step_id))
+    inputs = [
+        _placed(child, created, signs)
+        for child in (node.primary_input, node.secondary_input)
+        if child is not None
+    ]
+    if not inputs:
+        return own
+    digest = hashlib.sha256("|".join([own, *inputs]).encode()).hexdigest()[:12]
+    signs[node.step_id] = f"step-{digest}"
+    return signs[node.step_id]
+
+
+def _place_tree(
+    method: str,
+    path: str,
+    body: bytes,
+    created: Mapping[int, str],
+    signs: dict[int, str],
+) -> None:
+    if method not in {"POST", "PUT"} or not _TREE_WRITE.search(path) or not body:
+        return
+    try:
+        tree = _TreeWrite.model_validate_json(body).step_tree
+    except ValidationError:
+        return
+    if tree is not None:
+        _placed(tree, created, signs)
 
 
 def _step_sign(item: JSONValue, signs: Mapping[int, str]) -> JSONValue:
@@ -91,20 +138,42 @@ def sent_key(
 class Played:
     def __init__(self, cassette: Cassette, signs: Mapping[int, str]) -> None:
         self.cassette = cassette
-        self.signs = signs
+        self._created = dict(signs)
+        self._signs = dict(signs)
         self._writes: dict[str, list[Exchange]] = defaultdict(list)
         self._reads: dict[str, list[Exchange]] = defaultdict(list)
+        recorded = dict(signs)
         for exchange in sorted(cassette.exchanges, key=lambda e: e.seq):
             held = self._writes if exchange.is_write() else self._reads
-            held[signed_key(exchange, signs)].append(exchange)
+            held[signed_key(exchange, recorded)].append(exchange)
+            _place_tree(
+                exchange.method,
+                exchange.path,
+                exchange.request_bytes(),
+                self._created,
+                recorded,
+            )
         self.epoch = 0
         self._written: dict[str, int] = {}
         self._read: dict[tuple[str, int], int] = {}
 
     def rewind(self) -> None:
         self.epoch = 0
+        self._signs = dict(self._created)
         self._written = {}
         self._read = {}
+
+    def sent(
+        self,
+        host: str,
+        method: str,
+        path: str,
+        query: list[tuple[str, str]],
+        body: bytes,
+    ) -> str:
+        key = sent_key(host, method, path, query, body, self._signs)
+        _place_tree(method, path, body, self._created, self._signs)
+        return key
 
     def take(self, key: str, *, write: bool) -> Exchange | None:
         if write:

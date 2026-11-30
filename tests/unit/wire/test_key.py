@@ -1,4 +1,5 @@
 from veupathdb.testing.wire import canonical_body, exchange_key
+from veupathdb.testing.wire.key import answers_every_test
 
 HOST = "qa.plasmodb.org"
 PATH = "/plasmo.qa/service/users/900000001/steps"
@@ -50,3 +51,14 @@ def test_the_method_host_and_path_are_in_the_key() -> None:
     other_host = exchange_key("qa.toxodb.org", "POST", PATH, [], b"")
     other_method = exchange_key(HOST, "GET", PATH, [], b"")
     assert len({_key(b""), other_path, other_host, other_method}) == 4
+
+
+def test_a_study_and_its_unfiltered_counts_are_answered_for_every_test() -> None:
+    study = "/eda/studies/STUDY_49781e8c33"
+    assert answers_every_test("GET", study)
+    assert answers_every_test("POST", f"{study}/entities/ENT_8151325d/count")
+
+
+def test_an_account_read_of_eda_is_answered_for_its_own_test_only() -> None:
+    assert not answers_every_test("GET", "/eda/permissions")
+    assert not answers_every_test("POST", "/eda/users/900000001/analyses/PlasmoDB")

@@ -2,7 +2,7 @@ import asyncio
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Generator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -14,10 +14,12 @@ from veupathdb.testing import QA_SITES_FILE
 from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.serve import proxy_master
+from veupathdb.testing.wire.signing import SigningKey
 
 HOST = "qa.plasmodb.org"
 PATH = "/plasmo.qa/service/record-types"
 START_SECONDS = 30.0
+CASSETTE = "feature@plasmodb/a.spec.ts/one-1"
 
 
 def _free_port() -> int:
@@ -53,15 +55,8 @@ def upstream() -> Iterator[str]:
         thread.join(timeout=10)
 
 
-@pytest.fixture
-def recording_proxy(tmp_path: Path, upstream: str) -> Iterator[str]:
+def _serve(addon: WireAddon, tmp_path: Path, upstream: str) -> Generator[str]:
     port = _free_port()
-    addon = WireAddon(
-        "record",
-        WireStore(tmp_path / "wire"),
-        site_hosts(QA_SITES_FILE),
-        signer=lambda: "unused",
-    )
     held: list[tuple[asyncio.AbstractEventLoop, DumpMaster]] = []
 
     async def run() -> None:
@@ -87,6 +82,46 @@ def recording_proxy(tmp_path: Path, upstream: str) -> Iterator[str]:
         loop, master = held[0]
         loop.call_soon_threadsafe(master.shutdown)
         thread.join(timeout=10)
+
+
+def _recorder(tmp_path: Path, signer: Callable[[], str]) -> WireAddon:
+    return WireAddon(
+        "record", WireStore(tmp_path / "wire"), site_hosts(QA_SITES_FILE), signer=signer
+    )
+
+
+@pytest.fixture
+def recording_proxy(tmp_path: Path, upstream: str) -> Iterator[str]:
+    yield from _serve(_recorder(tmp_path, lambda: "unused"), tmp_path, upstream)
+
+
+def test_a_request_the_upstream_never_answered_fails_its_recording(
+    tmp_path: Path,
+) -> None:
+    key = SigningKey.generate()
+    token = key.sign({"sub": "1", "is_guest": False, "exp": 4102444800})
+    served = _serve(
+        _recorder(tmp_path, lambda: token), tmp_path, f"http://127.0.0.1:{_free_port()}"
+    )
+    url = next(served)
+    try:
+        with httpx.Client(proxy=url) as client:
+            client.post("http://wire.test/__wire/begin", json={"cassette": CASSETTE})
+            lost = client.get(
+                f"http://{HOST}{PATH}", headers={"cookie": f"Authorization={token}"}
+            )
+            ended = client.post(
+                "http://wire.test/__wire/end", json={"cassette": CASSETTE}
+            ).json()
+    finally:
+        served.close()
+
+    assert lost.status_code == 502
+    assert ended["written"] is False
+    assert ended["report"].startswith(
+        f"WDK record: 1 request had no answer from the site ({CASSETTE}).\n"
+        f"  GET {HOST} {PATH}\n"
+    )
 
 
 def test_a_recording_proxy_reaches_the_site_through_its_upstream(
