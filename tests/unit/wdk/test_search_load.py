@@ -20,6 +20,8 @@ from veupathdb.wdk import (
     runs_an_expensive_search,
     search_gate,
     search_turn,
+    send_budget,
+    turn_reads,
     use_search_gate,
 )
 
@@ -655,5 +657,151 @@ class TestABudgetStartsAtTheSend:
 
             with pytest.raises(TimeoutError):
                 await client.post(_SNP_REPORT, json={}, budget_seconds=0.05)
+
+        on_the_virtual_clock(scenario())
+
+
+@asynccontextmanager
+async def _slow_gate(request: SearchRequest) -> AsyncIterator[None]:
+    del request
+    await asyncio.sleep(0.4)
+    yield
+
+
+@pytest.mark.usefixtures("wdk_request_token")
+class TestAScopedBudgetStartsAtTheSend:
+    def test_time_in_the_turn_line_does_not_count_against_it(self) -> None:
+        async def scenario() -> None:
+            site = _Site()
+            site.release.clear()
+            client = await _client(site)
+
+            with search_turn():
+                ahead = _report(client, 1)
+                await site.entered.wait()
+                with send_budget(0.2):
+                    behind = asyncio.create_task(client.post(_SNP_REPORT, json={}))
+                await asyncio.sleep(0.4)
+                site.release.set()
+                await ahead
+                answer = await behind
+
+            assert answer == {"id": 102}
+
+        on_the_virtual_clock(scenario())
+
+    def test_time_in_the_site_slots_does_not_count_against_it(self) -> None:
+        async def scenario() -> None:
+            site = _Site()
+            site.release.clear()
+            client = await _client(site, concurrent_searches=1)
+
+            ahead = _report(client, 1)
+            await site.entered.wait()
+            with send_budget(0.2):
+                behind = asyncio.create_task(client.post(_SNP_REPORT, json={}))
+            await asyncio.sleep(0.4)
+            site.release.set()
+            await ahead
+
+            assert await behind == {"id": 102}
+
+        on_the_virtual_clock(scenario())
+
+    def test_time_at_the_hosts_gate_does_not_count_against_it(self) -> None:
+        async def scenario() -> None:
+            previous = search_gate()
+            use_search_gate(_slow_gate)
+            try:
+                client = await _client(_Slow(0.1))
+                with send_budget(0.2):
+                    answer = await client.post(_SNP_REPORT, json={})
+            finally:
+                use_search_gate(previous)
+
+            assert answer == {"id": 1}
+
+        on_the_virtual_clock(scenario())
+
+    def test_time_waiting_for_a_write_on_the_login_does_not_count_against_it(
+        self,
+    ) -> None:
+        async def scenario() -> None:
+            site = _Site()
+            site.release.clear()
+            client = await _client(site)
+
+            with turn_reads():
+                write = asyncio.create_task(client.patch("/users/1/steps/5", json={}))
+                await site.entered.wait()
+                with send_budget(0.2):
+                    read = asyncio.create_task(
+                        client.post("/users/1/steps/6/reports/standard", json={})
+                    )
+                await asyncio.sleep(0.4)
+                site.release.set()
+                await write
+                answer = await read
+
+            assert (site.most_in_flight, answer) == (1, {"id": 102})
+
+        on_the_virtual_clock(scenario())
+
+    def test_a_send_past_it_ends_in_a_timeout(self) -> None:
+        async def scenario() -> None:
+            client = await _client(_Slow(0.5))
+
+            with send_budget(0.05), pytest.raises(TimeoutError):
+                await client.post(_SNP_REPORT, json={})
+
+        on_the_virtual_clock(scenario())
+
+    def test_a_send_in_time_is_answered(self) -> None:
+        async def scenario() -> None:
+            client = await _client(_Slow(0.5))
+
+            with send_budget(1.0):
+                answer = await client.get("/record-types")
+
+            assert answer == {"id": 1}
+
+        on_the_virtual_clock(scenario())
+
+    def test_a_tighter_call_budget_bounds_the_send(self) -> None:
+        async def scenario() -> None:
+            client = await _client(_Slow(0.5))
+
+            with send_budget(10.0), pytest.raises(TimeoutError):
+                await client.post(_SNP_REPORT, json={}, budget_seconds=0.05)
+
+        on_the_virtual_clock(scenario())
+
+    def test_a_tighter_scope_bounds_a_call_budget(self) -> None:
+        async def scenario() -> None:
+            client = await _client(_Slow(0.5))
+
+            with send_budget(0.05), pytest.raises(TimeoutError):
+                await client.post(_SNP_REPORT, json={}, budget_seconds=10.0)
+
+        on_the_virtual_clock(scenario())
+
+    def test_an_inner_scope_does_not_loosen_an_outer_one(self) -> None:
+        async def scenario() -> None:
+            client = await _client(_Slow(0.5))
+
+            with send_budget(0.05), send_budget(10.0), pytest.raises(TimeoutError):
+                await client.post(_SNP_REPORT, json={})
+
+        on_the_virtual_clock(scenario())
+
+    def test_a_send_after_the_scope_has_no_budget(self) -> None:
+        async def scenario() -> None:
+            client = await _client(_Slow(0.5))
+
+            with send_budget(0.05):
+                pass
+            answer = await client.post(_SNP_REPORT, json={})
+
+            assert answer == {"id": 1}
 
         on_the_virtual_clock(scenario())

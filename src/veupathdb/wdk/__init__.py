@@ -63,6 +63,7 @@ from veupathdb.wdk.search_load import (
     search_turn,
     use_search_gate,
 )
+from veupathdb.wdk.send_budget import budget_of_the_send, send_budget
 from veupathdb.wdk.site_links import (
     ImportLink,
     OtherPageLink,
@@ -311,6 +312,7 @@ __all__ = [
     "WDKWordCount",
     "WDKWordCounts",
     "WDKWordEnrichmentRow",
+    "budget_of_the_send",
     "build_wdk_step_tree",
     "bundle_rows",
     "close_all_clients",
@@ -346,6 +348,7 @@ __all__ = [
     "runs_an_expensive_search",
     "search_gate",
     "search_turn",
+    "send_budget",
     "strategy_gate",
     "strip_internal_wdk_strategy_name",
     "tag_internal_wdk_strategy_name",

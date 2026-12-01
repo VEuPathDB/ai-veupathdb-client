@@ -1,5 +1,14 @@
 # Knowledge log
 
+## 2026-12-01 - 0.9.0b29: a scoped budget starts at the send
+
+- `send_budget(seconds)` bounds every request sent inside its block from the moment it is
+  sent, as a call's own `budget_seconds` does; the tightest budget in force bounds the send.
+  Time in the turn line, at the host's gate, in the site slots, in the host's strategy line
+  and waiting for a write on the same login never counts against it
+  (`decisions/a-search-waits-in-line-and-the-host-owns-the-gate.md`).
+- `veupathdb-py` is 0.9.0b29.
+
 ## 2026-11-30 - 0.9.0b27: a read is answered whatever order the writes came in
 
 - A read sent before a write it followed in its recording takes the first later recording

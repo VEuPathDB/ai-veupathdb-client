@@ -1,10 +1,10 @@
 ---
 type: Decision
 title: A search waits in line, and the host owns the gate
-description: Every request that runs a search passes a gate the host installs, inside a per-turn line and outside the per-site slots; the client names the High Speed SNP searches, learns the searches of the steps it creates and reads, and starts a caller's budget at the send. A refusal at the limit, a gate in the client that reaches a database, and a per-process line for expensive searches were rejected.
+description: Every request that runs a search passes a gate the host installs, inside a per-turn line and outside the per-site slots; the client names the High Speed SNP searches, learns the searches of the steps it creates and reads, and starts a caller's budget, or the budget of the block it is sent in, at the send. A refusal at the limit, a gate in the client that reaches a database, a per-process line for expensive searches and a budget over a whole read were rejected.
 tags: [wdk, load, http, searches]
 generated: { by: claude-code/opus-5, at: 2026-10-09T00:00:00Z }
-verified: { by: claude-code/opus-5, at: 2026-10-09T00:00:00Z }
+verified: { by: claude-code/opus-5.5, at: 2026-12-01T00:00:00Z }
 status: stable
 ---
 
@@ -39,7 +39,13 @@ request that runs the search.
 
 **A budget starts at the send.** `post(..., budget_seconds=...)` and
 `run_search_report(..., budget_seconds=...)` bound a request from the moment it is sent,
-inside every line, so time in line never counts against a caller's budget.
+inside every line, so time in line never counts against a caller's budget. `send_budget()`
+sets the same bound for every request sent inside its block, so a host bounds a read of
+many requests without naming the budget on each call. The tightest budget in force bounds
+the send: a call's own budget, its block's and an enclosing block's. The bound wraps only
+the send in `HTTPClient._sent_once`; the turn line, the gate, the site slots, the host's
+strategy line and the wait for a write on the same login all come before it. A send past
+its budget raises `TimeoutError` and is not sent again.
 
 **Waits are reported.** `Observer.on_wdk_search_wait` receives each wait with the site and
 the line (`turn`, `site`); the host's gate reports its own.
@@ -53,6 +59,9 @@ the line (`turn`, `site`); the host's gate reports its own.
   host that runs them.
 - **A per-process line for expensive searches.** A deployment runs several processes
   against one site, so a per-process line bounds each process and not the site.
+- **A budget over the whole read.** A host that bounds a read of many requests with one
+  timeout counts the time each request waits in line, so a read whose site answered every
+  request it was sent still fails when the lines are long.
 - **A gate on the search name alone.** A step report and a strategy read run every search
   of the tree, and their paths name no search; without the learned names, the first run
   of a SNP step would pass the gate unnamed.

@@ -54,6 +54,7 @@ from veupathdb.wdk.search_load import (
     search_gate,
     waited_for,
 )
+from veupathdb.wdk.send_budget import budget_of_the_send
 from veupathdb.wdk.strategy_line import in_strategy_line
 
 logger = get_logger(__name__)
@@ -525,7 +526,9 @@ class HTTPClient:
         attempts: int = _ATTEMPTS,
         budget_seconds: float | None = None,
     ) -> JsonValue:
-        call = _Call(method, path, params, json, attempts, budget_seconds)
+        call = _Call(
+            method, path, params, json, attempts, budget_of_the_send(budget_seconds)
+        )
         turn = current_turn_reads()
         if changes_user_state(method, path):
             if turn is None:
