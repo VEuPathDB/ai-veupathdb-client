@@ -1,5 +1,6 @@
 """Models for WDK parameter types, as a union discriminated on the type field."""
 
+import string
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Discriminator, Field, JsonValue, field_validator
@@ -15,6 +16,7 @@ from veupathdb.domain.parameters.wdk_vocab import (
 )
 
 _ORGANISM_ENTRIES = "highlightReferenceOrganisms"
+_NAME_END = string.whitespace + ":"
 
 
 class WDKBaseParameter(
@@ -71,6 +73,10 @@ class WDKBaseParameter(
     def is_organism(self) -> bool:
         """True when the model highlights reference organisms among the entries."""
         return _ORGANISM_ENTRIES in self.properties.get("organismProperties", [])
+
+    @property
+    def shown_name(self) -> str:
+        return self.display_name.rstrip(_NAME_END) or self.name
 
     @property
     def required(self) -> bool:

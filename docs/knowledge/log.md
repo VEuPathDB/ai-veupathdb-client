@@ -1,5 +1,13 @@
 # Knowledge log
 
+## 2026-12-04 - 0.9.0b30: a parameter states its shown name
+
+- `WDKBaseParameter.shown_name` is the parameter's display name without the trailing colons
+  and white space a site prints after it, such as "Protein Coding Only:" or "Channel :". A
+  display name with nothing left gives the parameter name. `display_name` keeps the text the
+  site sent.
+- `veupathdb-py` is 0.9.0b30.
+
 ## 2026-12-01 - 0.9.0b29: a scoped budget starts at the send
 
 - `send_budget(seconds)` bounds every request sent inside its block from the moment it is
