@@ -613,6 +613,7 @@
     "search_gate",
     "search_turn",
     "send_budget",
+    "shown_name_of",
     "strategy_gate",
     "strip_internal_wdk_strategy_name",
     "tag_internal_wdk_strategy_name",

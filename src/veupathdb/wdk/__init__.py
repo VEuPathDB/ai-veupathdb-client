@@ -197,6 +197,7 @@ from veupathdb.wdk.wdk_parameters import (
     WDKNumberParam,
     WDKParameter,
     WDKStringParam,
+    shown_name_of,
 )
 
 __all__ = [
@@ -349,6 +350,7 @@ __all__ = [
     "search_gate",
     "search_turn",
     "send_budget",
+    "shown_name_of",
     "strategy_gate",
     "strip_internal_wdk_strategy_name",
     "tag_internal_wdk_strategy_name",

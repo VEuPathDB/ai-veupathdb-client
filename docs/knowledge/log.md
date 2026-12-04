@@ -1,5 +1,12 @@
 # Knowledge log
 
+## 2026-12-04 - 0.9.0b31: the shown-name rule is public
+
+- `veupathdb.wdk.shown_name_of(display_name, name)` is the rule `WDKBaseParameter.shown_name`
+  reads: the display name without its trailing colons and white space, else the parameter
+  name. A host that stored a display name strips it by the same rule.
+- `veupathdb-py` is 0.9.0b31.
+
 ## 2026-12-04 - 0.9.0b30: a parameter states its shown name
 
 - `WDKBaseParameter.shown_name` is the parameter's display name without the trailing colons

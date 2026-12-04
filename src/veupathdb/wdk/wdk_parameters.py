@@ -19,6 +19,12 @@ _ORGANISM_ENTRIES = "highlightReferenceOrganisms"
 _NAME_END = string.whitespace + ":"
 
 
+def shown_name_of(display_name: str, name: str) -> str:
+    """The display name without the trailing colons and white space a site prints
+    after it, else the parameter name."""
+    return display_name.rstrip(_NAME_END) or name
+
+
 class WDKBaseParameter(
     BaseModel,
     frozen=True,
@@ -76,7 +82,7 @@ class WDKBaseParameter(
 
     @property
     def shown_name(self) -> str:
-        return self.display_name.rstrip(_NAME_END) or self.name
+        return shown_name_of(self.display_name, self.name)
 
     @property
     def required(self) -> bool:
