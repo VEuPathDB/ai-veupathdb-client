@@ -475,6 +475,7 @@
     "ColumnNotCountableError",
     "CombinedStepSpec",
     "DocumentTypeFilter",
+    "DownloadFormat",
     "EDA_USER_DATASET_PREFIX",
     "GENELIST_PLUGIN_NAME",
     "GENELIST_PLUGIN_VERSION",

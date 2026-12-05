@@ -108,7 +108,7 @@ from veupathdb.wdk.strategy_line import (
     strategy_gate,
     use_strategy_gate,
 )
-from veupathdb.wdk.temporary_results import TemporaryResultsAPI
+from veupathdb.wdk.temporary_results import DownloadFormat, TemporaryResultsAPI
 from veupathdb.wdk.value_decoding import (
     decode_params,
     encode_params,
@@ -222,6 +222,7 @@ __all__ = [
     "ColumnNotCountableError",
     "CombinedStepSpec",
     "DocumentTypeFilter",
+    "DownloadFormat",
     "ImportLink",
     "MissingWDKStepIdError",
     "NewStepSpec",

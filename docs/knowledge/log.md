@@ -1,5 +1,13 @@
 # Knowledge log
 
+## 2026-12-05 - 0.9.0b32: a download serves the format asked
+
+- `TemporaryResultsAPI.get_download_url` makes csv and tab through the `attributesTabular`
+  report (attachment `csv` or `text`), with the step's shown columns, else its search's default
+  columns, when none are named; json is the `standard` report. Before, every format was the
+  standard report, so a csv download held JSON.
+- `veupathdb-py` is 0.9.0b32.
+
 ## 2026-12-04 - 0.9.0b31: the shown-name rule is public
 
 - `veupathdb.wdk.shown_name_of(display_name, name)` is the rule `WDKBaseParameter.shown_name`

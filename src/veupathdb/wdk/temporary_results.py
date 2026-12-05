@@ -1,7 +1,9 @@
 """VEuPathDB /temporary-results helpers for downloads."""
 
+from typing import Final, Literal
+
 from veupathdb.logging import get_logger
-from veupathdb.wdk.strategy_api.base import StrategyAPIBase
+from veupathdb.wdk.strategy_api.steps import StepsMixin
 from veupathdb.wdk.wdk_models import (
     WDKAnswer,
     WDKTemporaryResult,
@@ -9,13 +11,13 @@ from veupathdb.wdk.wdk_models import (
 
 logger = get_logger(__name__)
 
+DownloadFormat = Literal["csv", "tab", "json"]
+TABULAR_REPORTER: Final = "attributesTabular"
+_ATTACHMENTS: Final[dict[DownloadFormat, str]] = {"csv": "csv", "tab": "text"}
 
-class TemporaryResultsAPI(StrategyAPIBase):
-    """API for creating and managing temporary result downloads.
 
-    Inherits session management (``client``, ``_resolved_user_id``,
-    ``_ensure_session``) from :class:`StrategyAPIBase`.
-    """
+class TemporaryResultsAPI(StepsMixin):
+    """API for creating and managing temporary result downloads."""
 
     async def create_temporary_result(
         self,
@@ -52,44 +54,41 @@ class TemporaryResultsAPI(StrategyAPIBase):
         raw = await self.client.post("/temporary-results", json=payload)
         return WDKTemporaryResult.model_validate(raw)
 
+    async def _shown_columns(self, step_id: int, user_id: str | None) -> list[str]:
+        step = await self.find_step(step_id, user_id)
+        chosen = step.display_preferences.column_selection
+        if chosen:
+            return list(chosen)
+        search = await self.client.get_search_details(
+            step.record_class_name or "", step.search_name, expand_params=False
+        )
+        return list(search.search_data.default_attributes)
+
     async def get_download_url(
         self,
         step_id: int,
-        output_format: str = "csv",
+        output_format: DownloadFormat = "csv",
         attributes: list[str] | None = None,
         user_id: str | None = None,
     ) -> str:
-        """Get download URL for step results.
+        """Make a file of a step's records and return where the site serves it.
 
-        Creates a temporary result via POST, extracts the ``id`` from the
-        response, and constructs the download URL:
-        ``{base_url}/temporary-results/{id}/result``.
-
-        :param step_id: Step ID.
-        :param output_format: Output format (csv, tab, json).
-        :param attributes: Attributes to include.
-        :param user_id: Explicit user ID override, or ``None`` to use resolved.
-        :returns: Download URL.
+        csv and tab are the site's tabular report, with the step's shown
+        columns when no attributes are named; json is the standard report.
         """
-        format_config: dict[str, object] = {}
-
-        if output_format in {"csv", "tab"}:
-            format_config["type"] = "standard"
-            format_config["includeHeader"] = True
-            format_config["attachmentType"] = "text"
-        elif output_format == "json":
-            format_config["type"] = "json"
-
-        if attributes:
-            format_config["attributes"] = attributes
-
+        if output_format == "json":
+            reporter = "standard"
+            config: dict[str, object] = {"attributes": attributes} if attributes else {}
+        else:
+            reporter = TABULAR_REPORTER
+            config = {
+                "attributes": attributes or await self._shown_columns(step_id, user_id),
+                "includeHeader": True,
+                "attachmentType": _ATTACHMENTS[output_format],
+            }
         result = await self.create_temporary_result(
-            step_id=step_id,
-            reporter="standard" if output_format in ("csv", "tab") else "fullRecord",
-            format_config=format_config,
-            user_id=user_id,
+            step_id=step_id, reporter=reporter, format_config=config, user_id=user_id
         )
-
         base = self.client.base_url.rstrip("/")
         return f"{base}/temporary-results/{result.id}"
 
