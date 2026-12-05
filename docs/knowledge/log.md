@@ -1,5 +1,16 @@
 # Knowledge log
 
+## 2026-12-05 - 0.9.0b33: a step's file has one row per gene, and a record type lists its attributes
+
+- `TemporaryResultsAPI.get_download_url(..., view_filters=...)` takes the view filters a step
+  report sends. A temporary result of a step carries no view filters, so
+  `representativeTranscriptOnly` goes as the transcript reporter's `applyFilter: true`, and any
+  other view filter, or any view filter on a json file, is refused. On QA PlasmoDB a transcript
+  step of 479 genes gave 483 rows without it and 479 with it.
+- `WDKRecordType.attributes` is a list on every deployment: a record type sent with
+  `attributesMap` lists the map's values, and one with neither lists none.
+- `veupathdb-py` is 0.9.0b33.
+
 ## 2026-12-05 - 0.9.0b32: a download serves the format asked
 
 - `TemporaryResultsAPI.get_download_url` makes csv and tab through the `attributesTabular`

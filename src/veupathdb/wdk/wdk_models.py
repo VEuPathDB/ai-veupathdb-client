@@ -283,7 +283,7 @@ class WDKRecordType(WDKModel):
     """WDK record type metadata.
 
     A deployment returns attribute metadata as ``attributes`` or as
-    ``attributesMap``.
+    ``attributesMap``; ``attributes`` lists them either way.
     """
 
     url_segment: str
@@ -299,9 +299,25 @@ class WDKRecordType(WDKModel):
     properties: dict[str, list[str]] = Field(default_factory=dict)
     searches: list[WDKSearch] | None = None
     icon_name: str | None = None
-    attributes: list[WDKAttributeField] | None = None
+    attributes: list[WDKAttributeField] = Field(default_factory=list)
     attributes_map: dict[str, WDKAttributeField] | None = None
     tables: list[WDKTableField] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _attributes_from_either_shape(cls, data: JsonValue) -> JsonValue:
+        """Lists the attributes of a deployment that sends them as a map."""
+        match data:
+            case {"attributes": list() as listed} if listed:
+                return data
+            case dict() as raw:
+                match raw:
+                    case {"attributesMap": dict() as mapped}:
+                        return {**raw, "attributes": list(mapped.values())}
+                    case _:
+                        return raw
+            case _:
+                return data
 
 
 class WDKAnswerMeta(WDKModel):

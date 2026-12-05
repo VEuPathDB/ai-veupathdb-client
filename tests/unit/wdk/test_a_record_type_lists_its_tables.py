@@ -29,3 +29,22 @@ def test_an_expanded_record_type_lists_its_tables_and_their_columns() -> None:
 
 def test_a_record_type_without_tables_lists_none() -> None:
     assert WDKRecordType.model_validate({"urlSegment": "organism"}).tables is None
+
+
+def _field(name: str) -> dict[str, object]:
+    return {"name": name, "columnDataType": "STRING"}
+
+
+def test_a_record_type_lists_its_attributes_from_either_shape() -> None:
+    listed = WDKRecordType.model_validate(
+        {"urlSegment": "transcript", "attributes": [_field("primary_key")]}
+    )
+    mapped = WDKRecordType.model_validate(
+        {"urlSegment": "transcript", "attributesMap": {"organism": _field("organism")}}
+    )
+    bare = WDKRecordType.model_validate({"urlSegment": "organism"})
+
+    assert [
+        [field.name for field in record_type.attributes]
+        for record_type in (listed, mapped, bare)
+    ] == [["primary_key"], ["organism"], []]
