@@ -202,6 +202,7 @@
     "shown_stated_text",
     "species_of",
     "stated_form",
+    "summarize_expression",
     "to_decoded_map",
     "to_wire",
     "validate_phyletic_codes",

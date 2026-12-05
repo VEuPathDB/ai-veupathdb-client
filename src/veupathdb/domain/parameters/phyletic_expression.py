@@ -139,12 +139,21 @@ class TaxaCount(BaseModel):
     def describe(self, tree: PhyleticTree, *, nested: bool = False) -> str:
         return self.read(_Reading(tree), nested=nested)
 
+    def bound(self) -> str:
+        unit = _UNITS[self.taxa][self.count != 1]
+        return f"{_OP_WORDS[self.op]} {self.count} {unit}"
+
+    def absence(self) -> bool:
+        return self.op == "=" and self.count == 0
+
+    def unit_word(self) -> str:
+        return _UNITS[self.taxa][False]
+
     def read(self, reading: _Reading, *, nested: bool = False) -> str:
         named = ", ".join(reading.index.labels.get(code, code) for code in self.codes)
-        unit = _UNITS[self.taxa][self.count != 1]
         listed = f"these {len(self.codes)}: " if len(self.codes) > 1 else ""
         spanned = reading.span(self.codes)
-        return f"{_OP_WORDS[self.op]} {self.count} {unit} of {listed}{named}{spanned}"
+        return f"{self.bound()} of {listed}{named}{spanned}"
 
     def operands(self, join: Join) -> tuple[Term, ...]:
         return (self,)
@@ -173,7 +182,7 @@ class TaxaCount(BaseModel):
             if genome in proteins and proteins[genome] > 0
         ]
         if not held:
-            return self.op == "=" and self.count == 0
+            return self.absence()
         value = len(held) if self.taxa else sum(held)
         return _COMPARED[self.op](value, self.count)
 

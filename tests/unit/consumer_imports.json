@@ -80,6 +80,7 @@
       "from_wire",
       "match_exact_option",
       "read_census",
+      "summarize_expression",
       "to_decoded_map",
       "to_wire",
       "vocab_keys",

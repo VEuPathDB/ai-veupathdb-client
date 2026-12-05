@@ -10,7 +10,7 @@ us aligned. `SILENT` is why this exists.
 - [Strategies and steps](strategies-and-steps.md) - `WDK-STRAT-001..007` and `WDK-STEP-001..010`
 - [Searches and answers](searches-and-answers.md) - `WDK-SEARCH-001..004` and `WDK-ANS-001..011`
 - [Parameters and vocabularies](parameters-and-vocabularies.md) - `WDK-PARAM-001..012` and `WDK-VOCAB-001..007`
-- [Site-model parameters](site-model-params.md) - `WDK-SITE-001..010`
+- [Site-model parameters](site-model-params.md) - `WDK-SITE-001..011`
 - [Filters](filters.md) - `WDK-FILTER-001..006`
 - [Validation](validation.md) - `WDK-VALID-001..011`
 - The application's mapping rules (`pathfinder: docs/knowledge/wdk/strategist/rules/strategist-mapping.md`) - `WDK-MAP-001..008`

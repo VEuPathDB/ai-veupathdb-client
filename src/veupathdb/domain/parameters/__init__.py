@@ -51,6 +51,7 @@ from veupathdb.domain.parameters.phyletic_expression import (
     TaxaCount,
     check_expression,
 )
+from veupathdb.domain.parameters.phyletic_summary import summarize_expression
 from veupathdb.domain.parameters.specs import (
     ParamSpecNormalized,
     fill_site_set_defaults,
@@ -240,6 +241,7 @@ __all__ = [
     "shown_stated_text",
     "species_of",
     "stated_form",
+    "summarize_expression",
     "to_decoded_map",
     "to_wire",
     "validate_phyletic_codes",

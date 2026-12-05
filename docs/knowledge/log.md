@@ -1,5 +1,17 @@
 # Knowledge log
 
+## 2026-12-05 - 0.9.0b34: a phyletic expression reads in taxa, and a clade means every genome
+
+- `summarize_expression(expression, tree)` (`veupathdb.domain.parameters`) gives the short
+  reading of a phyletic expression: each unit names its genomes by the one genome, species,
+  genus or clade that holds exactly them, `=0T` reads "no genome of X" and `>=nT` over n genomes
+  reads "all n genomes of X". `TaxaCount` gains `bound()`, `absence()` and `unit_word()`.
+- WDK-SITE-011: a clade in `included_species` requires an ortholog in every genome under it,
+  and in `excluded_species` in none; no one pattern states "in at least one genome of a clade".
+  Measured on QA PlasmoDB with 3D7: `FUNG` included 282 genes, excluded 2,632
+  ([site-model parameters](wdk/rules/site-model-params.md)).
+- `veupathdb-py` is 0.9.0b34.
+
 ## 2026-12-05 - 0.9.0b33: a step's file has one row per gene, and a record type lists its attributes
 
 - `TemporaryResultsAPI.get_download_url(..., view_filters=...)` takes the view filters a step

@@ -1,7 +1,7 @@
 ---
 type: Rules
 title: Site-model parameter rules
-description: The parameters WDK executes but ApiCommonModel defines - the phyletic profile pattern's LIKE grammar, why a wrong pattern is never refused and returns whatever the ortholog-less branch yields, why this parameter's own published default is an expression from another site, why a search that offers the same criterion twice unions the two halves, why an OrthoMCL clade can hold no genome, why an OrthoMCL upper bound never matches a group with no protein of its list, and why OrthoMCL drops an expression's parentheses and reads AND before OR.
+description: The parameters WDK executes but ApiCommonModel defines - the phyletic profile pattern's LIKE grammar, why a wrong pattern is never refused and returns whatever the ortholog-less branch yields, why this parameter's own published default is an expression from another site, why a search that offers the same criterion twice unions the two halves, why an OrthoMCL clade can hold no genome, why an OrthoMCL upper bound never matches a group with no protein of its list, why OrthoMCL drops an expression's parentheses and reads AND before OR, and why a clade in a species list means every genome under it.
 tags: [wdk-alignment, rules, parameters, site-model, apicommonmodel, phyletic-profile, radio-params]
 generated: { by: claude-code/opus-5, at: 2026-08-14T00:00:00Z }
 verified: { by: claude-code/fable-5, at: 2026-08-17T00:00:00Z }
@@ -635,3 +635,39 @@ however it was grouped. `check_expression` refuses an expression whose two trees
 naming the site's reading: a shared condition is repeated in each AND term, so
 `A AND (B OR C)` is written `A AND B OR A AND C`. The comparison is by structure, so it
 also refuses a regrouping that keeps the meaning.
+
+### WDK-SITE-011 - A clade in `included_species` requires every genome under it, and in `excluded_species` none of them
+
+- class: SILENT
+- upstream: https://github.com/VEuPathDB/web-monorepo/blob/016427bac4bc1568af77ca2cf2c80366de9234be/packages/sites/genomics-site/webapp/wdkCustomization/js/client/components/questions/GenesByOrthologPattern.tsx#L424-L445
+- anchor: src/veupathdb/domain/parameters/phyletic.py:leaf_states
+- status: ENFORCED by tests/unit/domain/parameters/test_phyletic.py::TestLeafStates::test_an_included_clade_requires_each_of_its_leaves
+
+The reference client gives every node under an included or excluded clade the state of the
+clade (`ancestorIncluded || includedTerms.has(node.term) ? ['include', true, false]`), then
+writes one token per leaf in that state
+([#L154-L169](https://github.com/VEuPathDB/web-monorepo/blob/016427bac4bc1568af77ca2cf2c80366de9234be/packages/sites/genomics-site/webapp/wdkCustomization/js/client/components/questions/GenesByOrthologPattern.tsx#L154-L169)).
+The query matches the census with one `LIKE`
+([geneQueries.xml#L2319](https://github.com/VEuPathDB/ApiCommonModel/blob/7fe774e899d7161a51911ee1c7441a7ebaf4b90b/Model/lib/wdk/model/questions/queries/geneQueries.xml#L2319)),
+so the tokens join with AND. An included clade therefore keeps a gene only when its ortholog
+group holds a protein of every genome under the clade, and an excluded clade only when the
+group holds a protein of none of them. No one pattern states "present in at least one genome of
+the clade": that needs one token per genome joined with OR, and `LIKE` has no OR.
+
+Measured on qa.plasmodb.org on 2026-12-05, `organism` at *P. falciparum* 3D7, `FUNG` with 369
+genomes under it, gene ids collapsed from the transcript answer:
+
+| binding | genes |
+|---|---|
+| `FUNG` included (369 `:Y` tokens) | 282 |
+| `scer` included | 1,968 |
+| `FUNG` excluded (369 `:N` tokens) | 2,632 |
+| SignalP-5.0 signal peptide | 649 |
+| signal peptide and `FUNG` excluded | 500 |
+| signal peptide minus `FUNG` included | 642 |
+
+Every gene of the 282 is in the 1,968, as "every fungal genome" requires. The 142 genes in the
+last row and not in the one above it match neither binding, so each sits in a group with a
+protein of some fungal genome and not of every one. This is `SILENT` because a reading of an
+included clade as "in any genome of it" builds a strategy that returns 200 with a plausible
+count that keeps those genes.

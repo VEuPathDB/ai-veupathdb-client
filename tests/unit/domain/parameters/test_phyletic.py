@@ -150,6 +150,15 @@ class TestLeafStates:
             "mmus": "exclude",
         }
 
+    def test_an_included_clade_requires_each_of_its_leaves(self) -> None:
+        binding = derive_binding(_tree(), "MAMM", "")
+
+        assert binding == PhyleticBinding(
+            profile_pattern="%hsap:Y%mmus:Y%",
+            included_species="MAMM",
+            excluded_species="n/a",
+        )
+
     def test_an_explicit_leaf_wins_over_its_clade(self) -> None:
         assert _tree().leaf_states(["hsap"], ["MAMM"]) == {
             "hsap": "include",
