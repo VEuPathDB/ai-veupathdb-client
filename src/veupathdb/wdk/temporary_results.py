@@ -1,11 +1,13 @@
 """VEuPathDB /temporary-results helpers for downloads."""
 
+from collections.abc import Sequence
 from typing import Final, Literal
 
 from veupathdb.logging import get_logger
 from veupathdb.wdk.strategy_api.steps import StepsMixin
 from veupathdb.wdk.wdk_models import (
     WDKAnswer,
+    WDKFilterValue,
     WDKTemporaryResult,
 )
 
@@ -14,6 +16,18 @@ logger = get_logger(__name__)
 DownloadFormat = Literal["csv", "tab", "json"]
 TABULAR_REPORTER: Final = "attributesTabular"
 _ATTACHMENTS: Final[dict[DownloadFormat, str]] = {"csv": "csv", "tab": "text"}
+ONE_TRANSCRIPT_PER_GENE: Final = "representativeTranscriptOnly"
+
+
+def _reporter_filter(
+    output_format: DownloadFormat, view_filters: Sequence[WDKFilterValue]
+) -> dict[str, object]:
+    names = [view.name for view in view_filters]
+    carried = output_format != "json" and set(names) <= {ONE_TRANSCRIPT_PER_GENE}
+    if not carried:
+        msg = f"A {output_format} file of a step cannot apply the view filters {names}"
+        raise ValueError(msg)
+    return {"applyFilter": True}
 
 
 class TemporaryResultsAPI(StepsMixin):
@@ -70,12 +84,18 @@ class TemporaryResultsAPI(StepsMixin):
         output_format: DownloadFormat = "csv",
         attributes: list[str] | None = None,
         user_id: str | None = None,
+        *,
+        view_filters: Sequence[WDKFilterValue] | None = None,
     ) -> str:
         """Make a file of a step's records and return where the site serves it.
 
         csv and tab are the site's tabular report, with the step's shown
         columns when no attributes are named; json is the standard report.
+        A temporary result of a step carries no view filters, so the one
+        transcript per gene filter goes as the transcript reporter's
+        ``applyFilter``, and any other view filter is refused.
         """
+        applied = _reporter_filter(output_format, view_filters) if view_filters else {}
         if output_format == "json":
             reporter = "standard"
             config: dict[str, object] = {"attributes": attributes} if attributes else {}
@@ -85,6 +105,7 @@ class TemporaryResultsAPI(StepsMixin):
                 "attributes": attributes or await self._shown_columns(step_id, user_id),
                 "includeHeader": True,
                 "attachmentType": _ATTACHMENTS[output_format],
+                **applied,
             }
         result = await self.create_temporary_result(
             step_id=step_id, reporter=reporter, format_config=config, user_id=user_id

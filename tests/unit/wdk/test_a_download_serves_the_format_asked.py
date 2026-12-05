@@ -11,6 +11,7 @@ import pytest
 from veupathdb.auth_context import veupathdb_auth_token_ctx
 from veupathdb.wdk.client import VEuPathDBClient
 from veupathdb.wdk.temporary_results import DownloadFormat, TemporaryResultsAPI
+from veupathdb.wdk.wdk_models import WDKFilterValue
 
 _STEP = 4401
 _SEARCH = "GenesByText"
@@ -133,3 +134,35 @@ async def test_a_json_download_is_the_standard_report(site: _Site) -> None:
             "reportConfig": {"attributes": ["gene_product"]},
         }
     ]
+
+
+_ONE_PER_GENE = WDKFilterValue(name="representativeTranscriptOnly", value={})
+
+
+async def test_a_table_of_one_transcript_per_gene_asks_the_reporter_to_filter(
+    site: _Site,
+) -> None:
+    await _api(site).get_download_url(
+        _STEP, attributes=["primary_key"], view_filters=[_ONE_PER_GENE]
+    )
+
+    assert site.created[0]["reportConfig"] == {
+        "attributes": ["primary_key"],
+        "includeHeader": True,
+        "attachmentType": "csv",
+        "applyFilter": True,
+    }
+
+
+async def test_a_view_filter_a_temporary_result_cannot_carry_is_refused(
+    site: _Site,
+) -> None:
+    basket = WDKFilterValue(name="in_basket_filter", value={})
+
+    with pytest.raises(ValueError, match="in_basket_filter"):
+        await _api(site).get_download_url(_STEP, view_filters=[basket])
+    with pytest.raises(ValueError, match="representativeTranscriptOnly"):
+        await _api(site).get_download_url(
+            _STEP, output_format="json", view_filters=[_ONE_PER_GENE]
+        )
+    assert site.created == []
