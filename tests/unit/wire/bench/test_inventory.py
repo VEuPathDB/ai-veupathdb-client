@@ -133,8 +133,12 @@ def test_a_service_path_ending_in_app_is_not_the_site_page() -> None:
     )
 
 
-def test_a_step_analysis_result_is_keyed() -> None:
-    assert CLASSES["GET /users/{u}/steps/{id}/analyses/{a}/result"] == "keyed"
+def test_every_step_analysis_shape_is_state() -> None:
+    analyses = [
+        shape for shape in CLASSES if "/analys" in shape and "/eda/" not in shape
+    ]
+    assert len(analyses) == 5
+    assert {CLASSES[shape] for shape in analyses} == {"state"}
 
 
 @pytest.mark.parametrize(

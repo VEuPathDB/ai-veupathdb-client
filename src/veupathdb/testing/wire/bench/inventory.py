@@ -122,7 +122,7 @@ CLASSES: Mapping[str, ShapeClass] = MappingProxyType(
         "POST /users/{u}/steps/{id}/analyses": "state",
         "POST /users/{u}/steps/{id}/analyses/{a}/result": "state",
         "GET /users/{u}/steps/{id}/analyses/{a}/result/status": "state",
-        "GET /users/{u}/steps/{id}/analyses/{a}/result": "keyed",
+        "GET /users/{u}/steps/{id}/analyses/{a}/result": "state",
         "POST /users/{u}/strategies/{id}/duplicated-step-tree": "state",
         "PUT /users/{u}/steps/{id}/search-config": "state",
         "DELETE /users/{u}/steps/{id}": "state",
