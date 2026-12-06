@@ -22,7 +22,7 @@ from tests.unit.wire.bench._wire import (
 )
 
 from veupathdb.testing.wire import Exchange, WireStore
-from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Relation
+from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing
 from veupathdb.testing.wire.bench.from_recordings import (
     StepReport,
     facts_from_wire,
@@ -281,7 +281,7 @@ def _orthologs_read(wire: Recorder, rows: list[dict[str, str]]) -> Exchange:
     )
 
 
-def test_an_orthologs_table_read_stores_relations(
+def test_an_orthologs_table_read_is_not_a_fact(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store, TOXO)
@@ -294,55 +294,23 @@ def test_an_orthologs_table_read_stores_relations(
                 "ortho_gene_source_id": "NCLIV_010730",
                 "is_syntenic": "no",
                 "source_id": "TGME49_208030",
-            },
-            {
-                "organism": "Hammondia hammondi strain H.H.34",
-                "ortho_source_id": "HHA_208030-t26_1",
-                "ortho_gene_source_id": "HHA_208030",
-                "is_syntenic": "yes",
-                "source_id": "TGME49_208030",
-            },
+            }
         ],
     )
     wire.cassette()
 
     with _facts(tmp_path, store, TOXO) as facts:
-        assert facts.relation("TGME49_208030") == [
-            Relation(
-                target_gene="HHA_208030",
-                organism="Hammondia hammondi strain H.H.34",
-                syntenic=True,
-            ),
-            Relation(
-                target_gene="NCLIV_010730",
-                organism="Neospora caninum Liverpool",
-                syntenic=False,
-            ),
-        ]
-        assert facts.index.transcripts_of("NCLIV_010730") == []
-        assert facts.keyed(read.key()) == read.response
-
-
-def test_an_empty_orthologs_table_stores_no_relations(
-    tmp_path: Path, store: WireStore
-) -> None:
-    wire = Recorder(store, TOXO)
-    _orthologs_read(wire, [])
-    wire.cassette()
-
-    with _facts(tmp_path, store, TOXO) as facts:
-        assert facts.relation("TGME49_208030") == []
+        assert facts.keyed(read.key()) is None
+        assert facts.index.index_of("NCLIV_010730-t26_1") is None
 
 
 def test_another_site_is_ignored(tmp_path: Path, store: WireStore) -> None:
     wire = Recorder(store, TOXO)
     read = _whole_step_read(wire, transcripts(116, 1))
-    _orthologs_read(wire, [])
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
         assert facts.leaf(leaf_key("transcript", SIGNALP, SIGNALP_VALUES)) is None
-        assert facts.relation("TGME49_208030") is None
         assert facts.keyed(read.key()) is None
         assert facts.index.index_of("PF3D7_0000000.1") is None
 
@@ -602,22 +570,6 @@ def test_a_representative_read_of_the_whole_view_makes_no_bits(
         assert leaf is not None
         assert leaf.counts == Counts(total=117, display=116)
         assert leaf.bits is None
-
-
-def test_an_orthologs_read_of_a_transcript_record_is_refused(
-    tmp_path: Path, store: WireStore
-) -> None:
-    wire = Recorder(store)
-    wire.add(
-        "POST",
-        f"{SERVICE}/record-types/transcript/records",
-        {"primaryKey": [], "tables": ["Orthologs"]},
-        {"id": [{"name": "source_id", "value": "PF3D7_0100600.1"}], "tables": {}},
-    )
-    wire.cassette()
-
-    with pytest.raises(ValueError, match="transcript"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
 
 
 DEFAULT_FILTER = {

@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS records (
     idx INTEGER PRIMARY KEY,
     gene TEXT NOT NULL,
     transcript TEXT NOT NULL UNIQUE,
-    project TEXT NOT NULL
+    project TEXT NOT NULL,
+    organism TEXT
 );
 CREATE TABLE IF NOT EXISTS attributes (
     record INTEGER NOT NULL,
@@ -35,12 +36,19 @@ CREATE TABLE IF NOT EXISTS leaves (
     record_order TEXT,
     ms REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ortholog_reads (
+    source TEXT NOT NULL,
+    target TEXT NOT NULL,
+    syntenic INTEGER NOT NULL,
+    PRIMARY KEY (source, target, syntenic)
+);
 CREATE TABLE IF NOT EXISTS relations (
     source TEXT NOT NULL,
-    target_gene TEXT NOT NULL,
-    organism TEXT NOT NULL,
+    target_organism TEXT NOT NULL,
     syntenic INTEGER NOT NULL,
-    PRIMARY KEY (source, target_gene)
+    gene TEXT NOT NULL,
+    target INTEGER NOT NULL,
+    PRIMARY KEY (source, target_organism, syntenic, gene, target)
 );
 CREATE TABLE IF NOT EXISTS universes (
     organism TEXT PRIMARY KEY
@@ -55,7 +63,6 @@ CREATE TABLE IF NOT EXISTS aliases (
 );
 """
 
-_READ_MARKER = ""
 _PARAMETERS = TypeAdapter(dict[str, str])
 _ORDER = TypeAdapter(list[int])
 
@@ -64,10 +71,18 @@ class Missing(BaseModel, frozen=True):
     what: str
 
 
-class Relation(BaseModel, frozen=True):
-    target_gene: str = Field(min_length=1)
-    organism: str
+class OrthologRead(BaseModel, frozen=True):
+    source: str
+    target: str
     syntenic: bool
+
+    def key(self) -> tuple[str, str, bool]:
+        return self.source, self.target, self.syntenic
+
+
+class Relation(BaseModel, frozen=True):
+    gene: str = Field(min_length=1)
+    target: int = Field(ge=0)
 
 
 class Leaf(BaseModel):
@@ -113,12 +128,17 @@ class FactStore:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
         rows = db.execute(
-            "SELECT gene, transcript, project FROM records ORDER BY idx"
+            "SELECT gene, transcript, project, organism FROM records ORDER BY idx"
         ).fetchall()
         self.index = RecordIndex(
             (RecordId.model_validate(dict(row)) for row in rows),
             self._put_record,
         )
+        self._organisms: dict[int, str] = {
+            i: row["organism"]
+            for i, row in enumerate(rows)
+            if row["organism"] is not None
+        }
 
     @classmethod
     def open(cls, path: Path) -> FactStore:
@@ -237,20 +257,49 @@ class FactStore:
         value: str | None = row[0]
         return value
 
-    def put_relations(self, gene: str, relations: Sequence[Relation]) -> None:
-        rows = [(gene, _READ_MARKER, _READ_MARKER, False)] + [
-            (gene, relation.target_gene, relation.organism, relation.syntenic)
-            for relation in relations
-        ]
+    def put_organism(self, i: int, organism: str) -> None:
+        held = self._organisms.get(i)
+        if held == organism:
+            return
+        if held is not None:
+            transcript = self.index.record(i).transcript
+            message = f"transcript {transcript} is in {held}, not {organism}"
+            raise ValueError(message)
+        self._db.execute("UPDATE records SET organism = ? WHERE idx = ?", (organism, i))
+        self._organisms[i] = organism
+
+    def organism(self, i: int) -> str | None:
+        return self._organisms.get(i)
+
+    def _check_targets(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
+        for relation in relations:
+            if self.organism(relation.target) != read.target:
+                transcript = self.index.record(relation.target).transcript
+                message = f"transcript {transcript} is not in {read.target}"
+                raise ValueError(message)
+
+    def put_relations(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
+        self._check_targets(read, relations)
+        key = read.key()
         if not self._db.in_transaction:
             self._db.execute("BEGIN")
         self._db.execute("SAVEPOINT relations")
         try:
-            self._db.execute("DELETE FROM relations WHERE source = ?", (gene,))
+            self._db.execute(
+                "DELETE FROM relations"
+                " WHERE source = ? AND target_organism = ? AND syntenic = ?",
+                key,
+            )
+            self._db.execute(
+                "INSERT OR IGNORE INTO ortholog_reads (source, target, syntenic)"
+                " VALUES (?, ?, ?)",
+                key,
+            )
             self._db.executemany(
-                "INSERT INTO relations (source, target_gene, organism, syntenic)"
-                " VALUES (?, ?, ?, ?)",
-                rows,
+                "INSERT INTO relations"
+                " (source, target_organism, syntenic, gene, target)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(*key, relation.gene, relation.target) for relation in relations],
             )
         except BaseException:
             self._db.execute("ROLLBACK TO relations")
@@ -258,19 +307,21 @@ class FactStore:
         finally:
             self._db.execute("RELEASE relations")
 
-    def relation(self, gene: str) -> list[Relation] | None:
-        rows = self._db.execute(
-            "SELECT target_gene, organism, syntenic FROM relations"
-            " WHERE source = ? ORDER BY target_gene",
-            (gene,),
-        ).fetchall()
-        if not rows:
+    def relation(self, read: OrthologRead, gene: str) -> list[int] | None:
+        key = read.key()
+        marker = self._db.execute(
+            "SELECT 1 FROM ortholog_reads"
+            " WHERE source = ? AND target = ? AND syntenic = ?",
+            key,
+        ).fetchone()
+        if marker is None:
             return None
-        return [
-            Relation.model_validate(dict(row))
-            for row in rows
-            if row["target_gene"] != _READ_MARKER
-        ]
+        rows = self._db.execute(
+            "SELECT target FROM relations WHERE source = ? AND target_organism = ?"
+            " AND syntenic = ? AND gene = ? ORDER BY target",
+            (*key, gene),
+        ).fetchall()
+        return [int(row[0]) for row in rows]
 
     def put_universe(self, organism: str) -> None:
         self._db.execute(

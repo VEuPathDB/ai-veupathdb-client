@@ -15,7 +15,6 @@ from pydantic.alias_generators import to_camel
 
 from veupathdb.domain import WDKRecordIdPart
 from veupathdb.json_types import JSONValue
-from veupathdb.testing.wire.bench.facts import Relation
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import Op
 from veupathdb.wdk import WDKFilterValue, WDKStepTree
@@ -34,10 +33,6 @@ def _named_parts(raw: JSONValue) -> dict[str, str]:
         for part in _PARTS.validate_python(raw)
         if part.name in _TRANSCRIPT_ID
     }
-
-
-def _source_id(raw: JSONValue) -> str:
-    return {part.name: part.value for part in _PARTS.validate_python(raw)}["source_id"]
 
 
 class _Wdk(BaseModel):
@@ -110,35 +105,6 @@ class ReportedRecord(_Wdk):
 class ReportAnswer(_Wdk):
     meta: ReportMeta
     records: list[ReportedRecord] = Field(default_factory=list)
-
-
-class RecordRequest(_Wdk):
-    tables: list[str] = Field(default_factory=list)
-
-
-class OrthologRow(_Plain):
-    ortho_gene_source_id: str
-    organism: str
-    is_syntenic: Literal["yes", "no"]
-
-    def relation(self) -> Relation:
-        return Relation(
-            target_gene=self.ortho_gene_source_id,
-            organism=self.organism,
-            syntenic=self.is_syntenic == "yes",
-        )
-
-
-class OrthologTables(_Plain):
-    orthologs: list[OrthologRow] = Field(alias="Orthologs")
-
-
-class RecordAnswer(_Plain):
-    gene: Annotated[str, BeforeValidator(_source_id)] = Field(validation_alias="id")
-    tables: OrthologTables
-
-    def relations(self) -> list[Relation]:
-        return list(dict.fromkeys(row.relation() for row in self.tables.orthologs))
 
 
 class StepTreeWrite(_Wdk):

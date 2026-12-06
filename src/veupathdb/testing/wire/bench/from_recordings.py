@@ -19,8 +19,6 @@ from veupathdb.testing.wire.bench.tree import (
 from veupathdb.testing.wire.bench.wdk_bodies import (
     BooleanParameters,
     OrthologParameters,
-    RecordAnswer,
-    RecordRequest,
     ReportAnswer,
     ReportRequest,
     SearchDefinition,
@@ -36,8 +34,6 @@ from veupathdb.wdk import WDKIdentifier, WDKStepTree
 _BOOLEAN = "boolean_question_"
 _TRANSCRIPT_BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
 _ORTHOLOGS = "GenesByOrthologs"
-_ORTHOLOGS_TABLE = "Orthologs"
-_GENE = "gene"
 _SUCCESS = range(200, 300)
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
 _DEFINITION = "/record-types/{rt}/searches/{s}"
@@ -342,14 +338,6 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
                 parameters=searched.search_config.parameters,
             )
             _read(facts, call, searched, answer, seen.exchange)
-        case Shape(method="POST", template="/record-types/{rt}/records"):
-            if _ORTHOLOGS_TABLE not in RecordRequest.model_validate_json(body).tables:
-                return False
-            if seen.slots["{rt}"] != _GENE:
-                message = f"an Orthologs read of record type {seen.slots['{rt}']}"
-                raise ValueError(message)
-            record = RecordAnswer.model_validate_json(_response(store, seen.exchange))
-            facts.put_relations(record.gene, record.relations())
         case _:
             return False
     return True

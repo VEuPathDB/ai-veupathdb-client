@@ -6,7 +6,13 @@ from pydantic import ValidationError
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
-from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Relation
+from veupathdb.testing.wire.bench.facts import (
+    FactStore,
+    Leaf,
+    Missing,
+    OrthologRead,
+    Relation,
+)
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
@@ -17,6 +23,8 @@ from veupathdb.testing.wire.bench.tree import (
 
 _TOXO = "Toxoplasma gondii ME49"
 _NEOSPORA = "Neospora caninum Liverpool"
+_HAMMONDIA = "Hammondia hammondi strain H.H.34"
+_EIMERIA = "Eimeria tenella Houghton"
 
 
 @pytest.fixture
@@ -163,120 +171,147 @@ def _orthologs(
     return OrthologNode(input=LeafNode(key=key), organisms=organisms, syntenic=syntenic)
 
 
-def _seed_orthologs(store: FactStore) -> None:
-    g1, _, g2, *_ = _add(
-        store,
-        ("G1", "G1.1"),
-        ("G1", "G1.2"),
-        ("G2", "G2.1"),
-        ("H1", "H1.1"),
-        ("H1", "H1.2"),
-        ("H2", "H2.1"),
-        ("N1", "N1.1"),
-    )
-    _put_leaf(store, "input", [g1, g2])
+def _placed(store: FactStore, organism: str, *records: tuple[str, str]) -> list[int]:
+    indexes = _add(store, *records)
+    for i in indexes:
+        store.put_organism(i, organism)
+    return indexes
+
+
+def _read(
+    store: FactStore, source: str, target: str, syntenic: bool, *rows: tuple[str, int]
+) -> None:
     store.put_relations(
-        "G1",
-        [
-            Relation(target_gene="H1", organism=_TOXO, syntenic=True),
-            Relation(target_gene="H2", organism=_TOXO, syntenic=False),
-            Relation(target_gene="N1", organism=_NEOSPORA, syntenic=True),
-        ],
+        OrthologRead(source=source, target=target, syntenic=syntenic),
+        [Relation(gene=gene, target=i) for gene, i in rows],
     )
-    store.put_relations("G2", [])
-    store.put_universe(_TOXO)
-    store.put_universe(_NEOSPORA)
 
 
-def test_orthologs_restrict_to_the_target_organism_and_syntenic(
+def _seed_orthologs(store: FactStore) -> dict[str, int]:
+    names = ["G1.1", "G1.2", "G2.1", "P1.1", "H1.1", "H1.2", "H2.1", "N1.1"]
+    indexes = _placed(
+        store, _TOXO, ("G1", "G1.1"), ("G1", "G1.2"), ("G2", "G2.1"), ("P1", "P1.1")
+    )
+    indexes += _placed(store, _HAMMONDIA, ("H1", "H1.1"), ("H1", "H1.2"))
+    indexes += _placed(store, _HAMMONDIA, ("H2", "H2.1"))
+    indexes += _placed(store, _NEOSPORA, ("N1", "N1.1"))
+    at = dict(zip(names, indexes, strict=True))
+    _put_leaf(store, "input", [at["G1.1"], at["G2.1"]])
+    _read(
+        store,
+        _TOXO,
+        _TOXO,
+        False,
+        ("G1", at["G1.1"]),
+        ("G1", at["P1.1"]),
+        ("G2", at["G2.1"]),
+    )
+    _read(
+        store,
+        _TOXO,
+        _HAMMONDIA,
+        False,
+        ("G1", at["H1.1"]),
+        ("G1", at["H2.1"]),
+        ("G2", at["H2.1"]),
+    )
+    _read(store, _TOXO, _HAMMONDIA, True, ("G1", at["H1.1"]))
+    _read(store, _TOXO, _NEOSPORA, False, ("G1", at["N1.1"]))
+    return at
+
+
+def test_a_self_pair_returns_the_input_genes_stored_transcripts(
     store: FactStore,
 ) -> None:
-    _seed_orthologs(store)
-    toxo = frozenset({_TOXO})
-    syntenic = evaluate(_orthologs(True, toxo), store)
-    assert syntenic == Answer(
-        bits=FrozenBitMap([3, 4]), counts=Counts(total=2, display=1), order=None
+    at = _seed_orthologs(store)
+    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
+    assert answer == Answer(
+        bits=FrozenBitMap([at["G1.1"], at["P1.1"], at["G2.1"]]),
+        counts=Counts(total=3, display=3),
+        order=None,
     )
-    every = evaluate(_orthologs(False, toxo), store)
-    assert _bits(every) == FrozenBitMap([3, 4, 5])
-    both = evaluate(_orthologs(True, frozenset({_TOXO, _NEOSPORA})), store)
-    assert _bits(both) == FrozenBitMap([3, 4, 6])
 
 
-def test_an_ortholog_image_holds_every_transcript_of_a_target(
+def test_an_image_holds_only_the_stored_target_transcripts(store: FactStore) -> None:
+    at = _seed_orthologs(store)
+    answer = evaluate(_orthologs(False, frozenset({_HAMMONDIA})), store)
+    assert answer == Answer(
+        bits=FrozenBitMap([at["H1.1"], at["H2.1"]]),
+        counts=Counts(total=2, display=2),
+        order=None,
+    )
+
+
+def test_an_image_is_the_union_over_target_organisms(store: FactStore) -> None:
+    at = _seed_orthologs(store)
+    answer = evaluate(_orthologs(False, frozenset({_HAMMONDIA, _NEOSPORA})), store)
+    assert _bits(answer) == FrozenBitMap([at["H1.1"], at["H2.1"], at["N1.1"]])
+
+
+def test_a_syntenic_image_comes_only_from_its_own_read(store: FactStore) -> None:
+    at = _seed_orthologs(store)
+    syntenic = evaluate(_orthologs(True, frozenset({_HAMMONDIA})), store)
+    assert _bits(syntenic) == FrozenBitMap([at["H1.1"]])
+    unread = evaluate(_orthologs(True, frozenset({_NEOSPORA})), store)
+    assert unread == Missing(
+        what=f"orthologs from {_TOXO} to {_NEOSPORA}, isSyntenic yes"
+    )
+
+
+def test_an_organism_pair_that_was_not_read_is_a_miss(store: FactStore) -> None:
+    _seed_orthologs(store)
+    answer = evaluate(_orthologs(False, frozenset({_HAMMONDIA, _EIMERIA})), store)
+    assert answer == Missing(
+        what=f"orthologs from {_TOXO} to {_EIMERIA}, isSyntenic no"
+    )
+
+
+def test_an_input_gene_of_another_organism_needs_its_own_read(
     store: FactStore,
 ) -> None:
+    at = _seed_orthologs(store)
+    _put_leaf(store, "mixed", [at["G1.1"], at["N1.1"]])
+    answer = evaluate(_orthologs(False, frozenset({_HAMMONDIA}), "mixed"), store)
+    assert answer == Missing(
+        what=f"orthologs from {_NEOSPORA} to {_HAMMONDIA}, isSyntenic no"
+    )
+
+
+def test_any_transcript_of_an_input_gene_brings_the_genes_image(
+    store: FactStore,
+) -> None:
+    at = _seed_orthologs(store)
+    _put_leaf(store, "second", [at["G1.2"]])
+    answer = evaluate(_orthologs(True, frozenset({_HAMMONDIA}), "second"), store)
+    assert _bits(answer) == FrozenBitMap([at["H1.1"]])
+
+
+def test_an_input_transcript_with_no_organism_is_a_miss(store: FactStore) -> None:
     _seed_orthologs(store)
-    _put_leaf(store, "other", [4])
+    (g3,) = _add(store, ("G3", "G3.1"))
+    _put_leaf(store, "wider", [g3])
+    answer = evaluate(_orthologs(False, frozenset({_TOXO}), "wider"), store)
+    assert answer == Missing(what="organism of transcript G3.1")
+
+
+def test_a_gene_with_no_stored_rows_gives_an_empty_image(store: FactStore) -> None:
+    at = _seed_orthologs(store)
+    _put_leaf(store, "lone", [at["G2.1"]])
+    answer = evaluate(_orthologs(False, frozenset({_NEOSPORA}), "lone"), store)
+    assert answer == Answer(
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
+    )
+
+
+def test_an_image_combines_at_transcript_level(store: FactStore) -> None:
+    at = _seed_orthologs(store)
+    _put_leaf(store, "other", [at["H1.2"]])
     tree = CombineNode(
         op="INTERSECT",
-        left=_orthologs(True, frozenset({_TOXO})),
+        left=_orthologs(True, frozenset({_HAMMONDIA})),
         right=LeafNode(key="other"),
     )
     assert evaluate(tree, store) == Answer(
-        bits=FrozenBitMap([4]), counts=Counts(total=1, display=1), order=None
-    )
-
-
-def test_an_unread_universe_is_a_miss(tmp_path: Path) -> None:
-    with FactStore.open(tmp_path / "facts.sqlite") as store:
-        (g1, _, h12) = _add(store, ("G1", "G1.1"), ("H1", "H1.1"), ("H1", "H1.2"))
-        _put_leaf(store, "input", [g1])
-        _put_leaf(store, "other", [h12])
-        store.put_relations(
-            "G1", [Relation(target_gene="H1", organism=_TOXO, syntenic=True)]
-        )
-        tree = CombineNode(
-            op="INTERSECT",
-            left=_orthologs(False, frozenset({_TOXO})),
-            right=LeafNode(key="other"),
-        )
-        assert evaluate(tree, store) == Missing(what=f"record universe of {_TOXO}")
-
-
-def test_an_organism_no_row_names_needs_no_universe(store: FactStore) -> None:
-    _seed_orthologs(store)
-    answer = evaluate(
-        _orthologs(True, frozenset({_TOXO, "Eimeria tenella Houghton"})), store
-    )
-    assert answer == Answer(
-        bits=FrozenBitMap([3, 4]), counts=Counts(total=2, display=1), order=None
-    )
-
-
-def test_relations_of_a_gene_serve_any_of_its_transcripts(store: FactStore) -> None:
-    _seed_orthologs(store)
-    _put_leaf(store, "second", [1])
-    answer = evaluate(_orthologs(True, frozenset({_TOXO}), "second"), store)
-    assert _bits(answer) == FrozenBitMap([3, 4])
-
-
-def test_orthologs_of_an_unread_gene_are_a_miss(store: FactStore) -> None:
-    _seed_orthologs(store)
-    (g3,) = _add(store, ("G3", "G3.1"))
-    _put_leaf(store, "wider", [0, 2, g3])
-    answer = evaluate(_orthologs(False, frozenset({_TOXO}), "wider"), store)
-    assert answer == Missing(what="orthologs of gene G3")
-
-
-def test_a_target_gene_with_no_records_is_a_miss(store: FactStore) -> None:
-    (g1,) = _add(store, ("G1", "G1.1"))
-    _put_leaf(store, "input", [g1])
-    store.put_relations(
-        "G1", [Relation(target_gene="H9", organism=_TOXO, syntenic=True)]
-    )
-    store.put_universe(_TOXO)
-    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
-    assert answer == Missing(what="records of gene H9")
-
-
-def test_a_gene_with_no_orthologs_gives_an_empty_answer(store: FactStore) -> None:
-    (g1,) = _add(store, ("G1", "G1.1"))
-    _put_leaf(store, "input", [g1])
-    store.put_relations("G1", [])
-    store.put_universe(_TOXO)
-    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
-    assert answer == Answer(
         bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
     )
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, validate_call
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing
+from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, OrthologRead
 from veupathdb.testing.wire.bench.records import Counts
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
@@ -47,34 +47,33 @@ def _combined(
             return right
 
 
-def _targets(gene: str, node: OrthologNode, facts: FactStore) -> list[int] | Missing:
-    relations = facts.relation(gene)
-    if relations is None:
-        return Missing(what=f"orthologs of gene {gene}")
-    targets: list[int] = []
-    for relation in relations:
-        if relation.organism not in node.organisms:
-            continue
-        if node.syntenic and not relation.syntenic:
-            continue
-        if not facts.universe_read(relation.organism):
-            return Missing(what=f"record universe of {relation.organism}")
-        transcripts = facts.index.transcripts_of(relation.target_gene)
-        if not transcripts:
-            return Missing(what=f"records of gene {relation.target_gene}")
-        targets.extend(transcripts)
-    return targets
+def _source_genes(bits: FrozenBitMap, facts: FactStore) -> dict[str, str] | Missing:
+    genes: dict[str, str] = {}
+    for i in bits:
+        organism = facts.organism(i)
+        record = facts.index.record(i)
+        if organism is None:
+            return Missing(what=f"organism of transcript {record.transcript}")
+        genes[record.gene] = organism
+    return genes
 
 
 def _image(
     bits: FrozenBitMap, node: OrthologNode, facts: FactStore
 ) -> FrozenBitMap | Missing:
+    genes = _source_genes(bits, facts)
+    if isinstance(genes, Missing):
+        return genes
     image: list[int] = []
-    for gene in sorted(facts.index.genes(bits)):
-        targets = _targets(gene, node, facts)
-        if isinstance(targets, Missing):
-            return targets
-        image.extend(targets)
+    for gene, source in sorted(genes.items()):
+        for target in sorted(node.organisms):
+            read = OrthologRead(source=source, target=target, syntenic=node.syntenic)
+            targets = facts.relation(read, gene)
+            if targets is None:
+                syntenic = "yes" if node.syntenic else "no"
+                what = f"orthologs from {source} to {target}, isSyntenic {syntenic}"
+                return Missing(what=what)
+            image.extend(targets)
     return FrozenBitMap(image)
 
 

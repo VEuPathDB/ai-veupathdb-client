@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 from tests.unit.wire.bench._wire import (
     PLASMO,
-    SERVICE,
     SIGNALP,
     SIGNALP_VALUES,
     TM,
@@ -18,7 +17,7 @@ from tests.unit.wire.bench._wire import (
 )
 
 from veupathdb.testing.wire import WireStore
-from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.facts import FactStore, OrthologRead, Relation
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.reproduce import Verdict, reproduce, summary
@@ -248,41 +247,25 @@ def _orthologs(store: WireStore) -> Recorder:
         status=204,
     )
     _read(wire, 1, transcripts(1, 0), 1, 1)
-    wire.add(
-        "POST",
-        f"{SERVICE}/record-types/gene/records",
-        {"primaryKey": [], "tables": ["Orthologs"]},
-        {
-            "id": [{"name": "source_id", "value": "PF3D7_0000000"}],
-            "tables": {
-                "Orthologs": [
-                    {
-                        "ortho_gene_source_id": "PVP01_0000000",
-                        "organism": "Plasmodium vivax P01",
-                        "is_syntenic": "yes",
-                    }
-                ]
-            },
-        },
-    )
     return wire
 
 
-def test_an_orthologs_step_is_outside_without_a_universe(
+def test_an_orthologs_step_is_outside_without_organisms(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = _orthologs(store)
     _read(wire, 4, VIVAX, 1, 1)
     wire.cassette()
 
+    missing = "organism of transcript PF3D7_0000000.1"
     assert _verdicts(tmp_path, store) == [
         _verdict(4, "leaf_count", "equal", "transcripts 1, genes 1"),
-        _verdict(6, "orthologs", "outside", "record universe of Plasmodium vivax P01"),
-        _verdict(6, "step_ids", "outside", "record universe of Plasmodium vivax P01"),
+        _verdict(5, "orthologs", "outside", missing),
+        _verdict(5, "step_ids", "outside", missing),
     ]
 
 
-def test_an_orthologs_step_reproduces_over_a_read_universe(
+def test_an_orthologs_step_reproduces_over_a_read_pair(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = _orthologs(store)
@@ -292,11 +275,20 @@ def test_an_orthologs_step_reproduces_over_a_read_universe(
     facts_from_wire(store, PLASMO, out)
 
     with FactStore.open(out) as facts:
-        facts.put_universe("Plasmodium vivax P01")
+        facts.put_organism(0, "Plasmodium falciparum 3D7")
+        facts.put_organism(1, "Plasmodium vivax P01")
+        facts.put_relations(
+            OrthologRead(
+                source="Plasmodium falciparum 3D7",
+                target="Plasmodium vivax P01",
+                syntenic=False,
+            ),
+            [Relation(gene="PF3D7_0000000", target=1)],
+        )
         assert reproduce(store, PLASMO, facts) == [
             _verdict(4, "leaf_count", "equal", "transcripts 1, genes 1"),
-            _verdict(6, "orthologs", "equal", "transcripts 1, genes 1"),
-            _verdict(6, "step_ids", "equal", "1 transcripts"),
+            _verdict(5, "orthologs", "equal", "transcripts 1, genes 1"),
+            _verdict(5, "step_ids", "equal", "1 transcripts"),
         ]
 
 
