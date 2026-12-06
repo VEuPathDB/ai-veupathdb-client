@@ -214,6 +214,16 @@ def test_an_unread_universe_is_a_miss(tmp_path: Path) -> None:
         assert evaluate(tree, store) == Missing(what=f"record universe of {_TOXO}")
 
 
+def test_an_organism_no_row_names_needs_no_universe(store: FactStore) -> None:
+    _seed_orthologs(store)
+    answer = evaluate(
+        _orthologs(True, frozenset({_TOXO, "Eimeria tenella Houghton"})), store
+    )
+    assert answer == Answer(
+        bits=FrozenBitMap([3, 4]), counts=Counts(total=2, display=1), order=None
+    )
+
+
 def test_relations_of_a_gene_serve_any_of_its_transcripts(store: FactStore) -> None:
     _seed_orthologs(store)
     _put_leaf(store, "second", [1])

@@ -44,6 +44,8 @@ def _targets(gene: str, node: OrthologNode, facts: FactStore) -> list[int] | Mis
             continue
         if node.syntenic and not relation.syntenic:
             continue
+        if not facts.universe_read(relation.organism):
+            return Missing(what=f"record universe of {relation.organism}")
         transcripts = facts.index.transcripts_of(relation.target_gene)
         if not transcripts:
             return Missing(what=f"records of gene {relation.target_gene}")
@@ -54,9 +56,6 @@ def _targets(gene: str, node: OrthologNode, facts: FactStore) -> list[int] | Mis
 def _image(
     bits: FrozenBitMap, node: OrthologNode, facts: FactStore
 ) -> FrozenBitMap | Missing:
-    for organism in sorted(node.organisms):
-        if not facts.universe_read(organism):
-            return Missing(what=f"record universe of {organism}")
     image: list[int] = []
     for gene in sorted(facts.index.genes(bits)):
         targets = _targets(gene, node, facts)
