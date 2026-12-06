@@ -205,12 +205,17 @@ class _Refreshed(BaseModel):
 
 
 Leftovers = Callable[[IdMap], list[tuple[str, str]]]
+Changed = Callable[[], None]
 _GONE = 404
 _SUCCESS = range(200, 300)
 
 
 class RequestNotSentError(httpx.TransportError):
     pass
+
+
+def _unchanged() -> None:
+    return None
 
 
 def deleted(status: int) -> bool:
@@ -225,12 +230,14 @@ class CassetteRun:
         session: WdkSession,
         identity: Identity,
         leftovers: Leftovers = IdMap.sweep_paths,
+        changed: Changed = _unchanged,
     ) -> None:
         self.read_body = read_body
         self.out = out
         self.session = session
         self.identity = identity
         self.leftovers = leftovers
+        self.changed = changed
         self.unswept: list[str] = []
         self.possible: list[str] = []
 
@@ -298,6 +305,7 @@ class CassetteRun:
         except BaseException:
             if exchange.account_create():
                 self.possible.append(f"{name} seq {exchange.seq}")
+                self.changed()
             raise
         old = self.read_body(exchange.response) if exchange.response else b""
         rewritten = exchange.model_copy(update={"path": path, "query": query})
@@ -320,13 +328,18 @@ class CassetteRun:
     async def _sweep(self, ids: IdMap) -> tuple[list[str], list[str]]:
         swept: list[str] = []
         failures: list[str] = []
-        for host, leftover in self.leftovers(ids):
+        leftovers = self.leftovers(ids)
+        self.unswept.extend(leftover for _, leftover in leftovers)
+        if leftovers:
+            self.changed()
+        for host, leftover in leftovers:
             problem = await self._swept(host, leftover)
             if problem:
                 failures.append(problem)
-                self.unswept.append(leftover)
             else:
                 swept.append(leftover)
+                self.unswept.remove(leftover)
+                self.changed()
         return swept, failures
 
     async def _swept(self, host: str, leftover: str) -> str:

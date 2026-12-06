@@ -707,3 +707,88 @@ async def test_the_left_file_follows_each_closing_delete(tmp_path: Path) -> None
             _first_create(plan, "/strategies", 33),
         ],
     }
+
+
+async def test_a_cancel_during_a_cassette_sweep_names_the_steps_left(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clock = FakeClock(NIGHT)
+    named = strategy_named("tree 000")
+    since: list[str] = []
+    tree: list[str] = []
+    cancelled: list[str] = []
+
+    def refused(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if request.method == "POST" and path == f"{REAL_USER}/steps":
+            since.append(f"steps/{upstream.next_id + 1}")
+        if named(request):
+            tree.extend(since)
+            return httpx.Response(422, json={"status": "invalid"})
+        if request.method == "POST" and path == f"{REAL_USER}/strategies":
+            since.clear()
+        if tree and not cancelled and request.method == "DELETE":
+            cancelled.append(path)
+            raise asyncio.CancelledError
+        return None
+
+    upstream = Upstream(clock, fail=refused)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    assert len(tree) == 5
+    assert cancelled[0].endswith(tree[0])
+    stderr = capsys.readouterr().err
+    assert all(step in stderr for step in tree)
+    assert _left(tmp_path) == {"remaining": tree, "possible": []}
+
+
+async def test_the_left_file_holds_a_sweep_before_its_first_delete(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    posts: list[str] = []
+    seen: list[object] = []
+
+    def cancelled(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if request.method == "POST" and path == f"{REAL_USER}/steps":
+            posts.append(f"steps/{upstream.next_id + 1}")
+            if len(posts) == 2:
+                upstream.next_id += 1
+                raise asyncio.CancelledError
+        if len(posts) == 2 and not seen and request.method == "DELETE":
+            seen.append(_left(tmp_path))
+        return None
+
+    upstream = Upstream(clock, fail=cancelled)
+    plan = pilot(tmp_path / "plan")
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    assert seen == [
+        {"remaining": [posts[0]], "possible": [_first_create(plan, "/steps", 1)]}
+    ]
+
+
+async def test_a_fill_replaces_an_earlier_left_file_at_its_start(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / FILL_LEFT).write_text('{"remaining": ["strategies/1"], "possible": []}')
+    seen: list[object] = []
+
+    def watched(request: httpx.Request) -> httpx.Response | None:
+        if not seen and request.url.path.endswith("/login"):
+            seen.append(_left(tmp_path))
+        return None
+
+    upstream = Upstream(clock, fail=watched)
+
+    await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    assert seen == [{"remaining": [], "possible": []}]

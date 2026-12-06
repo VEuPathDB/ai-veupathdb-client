@@ -384,6 +384,7 @@ class _Played:
         self, run: CassetteRun, out: WireStore, session: WdkSession, budget: Budget
     ) -> None:
         self.run = run
+        run.changed = self._noted
         self.out = out
         self.session = session
         self.budget = budget
@@ -400,6 +401,9 @@ class _Played:
         unswept = [_on_account(path) for path in self.run.unswept]
         return [p for p in unswept if p.startswith(_STRATEGY) is strategies]
 
+    def _noted(self) -> None:
+        self._left(self._unswept(strategies=True))
+
     def _left(self, strategies: list[str]) -> FillLeft:
         steps = self._unswept(strategies=False)
         left = FillLeft(
@@ -413,7 +417,6 @@ class _Played:
         identity = self.run.identity
         self.out.root.mkdir(parents=True, exist_ok=True)
         self.out.write_manifest()
-        self._left(self._unswept(strategies=True))
         left = await self._closed(inputs, identity)
         return FillResult(
             cassettes=self.cassettes,
@@ -520,7 +523,6 @@ def _interrupted(result: FillResult) -> str:
 def _not_signed_in(out: WireStore, budget: Budget, stopped: str) -> FillResult:
     out.root.mkdir(parents=True, exist_ok=True)
     out.write_manifest()
-    write_left(out, FillLeft())
     return FillResult(
         cassettes=0, errors=[], stopped=budget.stopped or stopped, sent=budget.sent
     )
@@ -529,6 +531,7 @@ def _not_signed_in(out: WireStore, budget: Budget, stopped: str) -> FillResult:
 async def _run(
     plan: Plan, out: WireStore, session: WdkSession, budget: Budget, account: Account
 ) -> FillResult:
+    write_left(out, FillLeft())
     password = account.password.get_secret_value()
     try:
         identity = await session.sign_in(account.email, password, account.host)
