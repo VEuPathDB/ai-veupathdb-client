@@ -315,3 +315,19 @@ def test_two_whole_reads_with_other_records_are_refused(tmp_path: Path) -> None:
         store.put_leaf("leaf-1", _leaf(ALL, None))
         with pytest.raises(ValueError, match="records"):
             store.put_leaf("leaf-1", _leaf(FrozenBitMap([0, 1, 3]), None))
+
+
+def test_an_organism_lists_its_transcripts_once_its_universe_is_read(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "facts.sqlite"
+    with FactStore.open(path) as store:
+        _indexed(store)
+        store.put_organism(0, PF)
+        store.put_organism(2, PF)
+        store.put_organism(1, PV)
+        assert store.transcripts_in(PF) == Missing(what=f"record universe of {PF}")
+        store.put_universe(PF)
+    with FactStore.open(path) as reopened:
+        assert reopened.transcripts_in(PF) == FrozenBitMap([0, 2])
+        assert reopened.transcripts_in(PV) == Missing(what=f"record universe of {PV}")

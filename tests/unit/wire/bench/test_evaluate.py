@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from veupathdb.testing.wire.bench.tree import (
     LeafNode,
     Op,
     OrthologNode,
+    ThresholdNode,
 )
 
 _TOXO = "Toxoplasma gondii ME49"
@@ -370,3 +372,90 @@ def test_a_representative_view_page_is_a_miss(store: FactStore) -> None:
         what="representative transcript view of the answer"
     )
     assert page(answer, 0, 2, representative_only=False) == [0, 1]
+
+
+def _threshold(
+    column: str, low: str, high: str, organisms: frozenset[str] = frozenset({_TOXO})
+) -> ThresholdNode:
+    return ThresholdNode(
+        search="GenesByTransmembraneDomains",
+        organisms=organisms,
+        column=column,
+        low=Decimal(low),
+        high=Decimal(high),
+    )
+
+
+def _universe(store: FactStore) -> dict[str, int]:
+    rows = [
+        ("G1", "G1.1", "0", "1", "3"),
+        ("G1", "G1.2", "2", "2", "3"),
+        ("G2", "G2.1", "5", "1", "1"),
+        ("G3", "G3.1", None, None, None),
+        ("G4", "G4.1", "6", "4", "4"),
+    ]
+    at: dict[str, int] = {}
+    for gene, transcript, tm, exons, gene_exons in rows:
+        (i,) = _placed(store, _TOXO, (gene, transcript))
+        store.put_attribute(i, "tm_count", tm)
+        store.put_attribute(i, "exon_count", exons)
+        store.put_attribute(i, "gene_exon_count", gene_exons)
+        at[transcript] = i
+    (h,) = _placed(store, _HAMMONDIA, ("H1", "H1.1"))
+    store.put_attribute(h, "tm_count", "3")
+    at["H1.1"] = h
+    store.put_universe(_TOXO)
+    return at
+
+
+def test_a_threshold_keeps_the_transcripts_inside_its_bounds(store: FactStore) -> None:
+    at = _universe(store)
+    answer = evaluate(_threshold("tm_count", "2", "5"), store)
+    assert answer == Answer(
+        bits=FrozenBitMap([at["G1.2"], at["G2.1"]]),
+        counts=Counts(total=2, display=2),
+        order=None,
+    )
+
+
+def test_a_null_value_never_matches(store: FactStore) -> None:
+    at = _universe(store)
+    answer = evaluate(_threshold("tm_count", "-1000", "1000"), store)
+    assert _bits(answer) == FrozenBitMap(
+        [at["G1.1"], at["G1.2"], at["G2.1"], at["G4.1"]]
+    )
+
+
+def test_scope_gene_marks_every_transcript_of_a_passing_gene(
+    store: FactStore,
+) -> None:
+    at = _universe(store)
+    by_gene = evaluate(_threshold("gene_exon_count", "3", "3"), store)
+    assert _bits(by_gene) == FrozenBitMap([at["G1.1"], at["G1.2"]])
+    by_transcript = evaluate(_threshold("exon_count", "2", "3"), store)
+    assert _bits(by_transcript) == FrozenBitMap([at["G1.2"]])
+
+
+def test_a_threshold_over_an_unread_universe_is_a_miss(store: FactStore) -> None:
+    _universe(store)
+    answer = evaluate(
+        _threshold("tm_count", "0", "9", frozenset({_TOXO, _HAMMONDIA})), store
+    )
+    assert answer == Missing(what=f"record universe of {_HAMMONDIA}")
+
+
+def test_a_threshold_over_an_unread_column_is_a_miss(store: FactStore) -> None:
+    at = _universe(store)
+    answer = evaluate(_threshold("isoelectric_point", "0", "9"), store)
+    assert answer == Missing(what=f"attribute isoelectric_point of {at['G1.1']}")
+
+
+def test_a_threshold_combines_with_a_leaf(store: FactStore) -> None:
+    at = _universe(store)
+    _put_leaf(store, "other", [at["G1.1"], at["G2.1"]])
+    tree = CombineNode(
+        op="INTERSECT",
+        left=_threshold("tm_count", "1", "9"),
+        right=LeafNode(key="other"),
+    )
+    assert _bits(evaluate(tree, store)) == FrozenBitMap([at["G2.1"]])

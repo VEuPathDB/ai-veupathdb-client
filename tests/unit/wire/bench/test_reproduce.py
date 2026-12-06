@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pytest
 from tests.unit.wire.bench._wire import (
+    GO,
+    GO_VALUES,
     PLASMO,
     SIGNALP,
     SIGNALP_VALUES,
@@ -20,6 +22,7 @@ from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.bench.facts import FactStore, OrthologRead, Relation
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
+from veupathdb.testing.wire.bench.records import RecordId
 from veupathdb.testing.wire.bench.reproduce import Verdict, reproduce, summary
 
 CASSETTE = "t/one"
@@ -128,12 +131,12 @@ def test_a_combine_over_a_count_only_leaf_is_outside(
     _read(wire, 3, BOTH, 3, 3)
     wire.cassette()
 
-    tm = leaf_key("transcript", TM, TM_VALUES)
+    go = leaf_key("transcript", GO, GO_VALUES)
     assert _verdicts(tmp_path, store) == [
         _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
-        _verdict(7, "leaf_count", "outside", f"ids of leaf {tm}"),
-        _verdict(8, "step_count", "outside", f"bits of leaf {tm}"),
-        _verdict(8, "step_ids", "outside", f"bits of leaf {tm}"),
+        _verdict(7, "leaf_count", "outside", f"ids of leaf {go}"),
+        _verdict(8, "step_count", "outside", f"bits of leaf {go}"),
+        _verdict(8, "step_ids", "outside", f"bits of leaf {go}"),
     ]
 
 
@@ -193,7 +196,7 @@ def test_a_report_on_an_edited_step_is_outside(
     wire.add(
         "PUT",
         f"{USER}/steps/2/search-config",
-        {"parameters": {**TM_VALUES, "min_tm": "1"}},
+        {"parameters": {**GO_VALUES, "go_typeahead": '["GO:0044217"]'}},
         status=204,
     )
     _read(wire, 2, [], 4, 4, COUNT_ONLY)
@@ -331,3 +334,46 @@ def test_the_summary_counts_outcomes_and_groups_outside_reasons() -> None:
         "outside 1 uncreated step 9",
         f"outside 1 bits of leaf {'a' * 64}",
     ]
+
+
+def _threshold_read(store: WireStore) -> None:
+    wire = Recorder(store)
+    wire.searched(TM)
+    wire.step(2, TM, TM_VALUES)
+    _read(wire, 2, [("PF3D7_0000001", "PF3D7_0000001.1")], 1, 1)
+    wire.cassette()
+
+
+def test_a_threshold_leaf_is_outside_without_its_universe(
+    tmp_path: Path, store: WireStore
+) -> None:
+    _threshold_read(store)
+
+    missing = "record universe of Plasmodium falciparum 3D7"
+    assert _verdicts(tmp_path, store) == [
+        _verdict(2, "leaf_count", "outside", missing),
+        _verdict(2, "step_ids", "outside", missing),
+    ]
+
+
+def test_a_threshold_leaf_reproduces_from_stored_columns(
+    tmp_path: Path, store: WireStore
+) -> None:
+    _threshold_read(store)
+    out = tmp_path / "facts.sqlite"
+    facts_from_wire(store, PLASMO, out)
+
+    with FactStore.open(out) as facts:
+        for gene, tm in (("PF3D7_0000000", "1"), ("PF3D7_0000002", None)):
+            i = facts.index.add(
+                RecordId(gene=gene, transcript=f"{gene}.1", project="PlasmoDB")
+            )
+            facts.put_attribute(i, "tm_count", tm)
+        for i in range(3):
+            facts.put_organism(i, "Plasmodium falciparum 3D7")
+        facts.put_attribute(0, "tm_count", "3")
+        facts.put_universe("Plasmodium falciparum 3D7")
+        assert reproduce(store, PLASMO, facts) == [
+            _verdict(2, "leaf_count", "equal", "transcripts 1, genes 1"),
+            _verdict(2, "step_ids", "equal", "1 transcripts"),
+        ]

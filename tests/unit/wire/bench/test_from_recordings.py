@@ -1,9 +1,13 @@
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from pyroaring import FrozenBitMap
 from tests.unit.wire.bench._wire import (
     BOOLEAN,
+    GO,
+    GO_VALUES,
     PLASMO,
     REPRESENTATIVE,
     SERVICE,
@@ -31,7 +35,14 @@ from veupathdb.testing.wire.bench.from_recordings import (
 )
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts
-from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode, Node, OrthologNode
+from veupathdb.testing.wire.bench.tree import (
+    CombineNode,
+    LeafNode,
+    Node,
+    OrthologNode,
+    ThresholdNode,
+)
+from veupathdb.testing.wire.bench.wdk_bodies import threshold_node
 
 
 def _facts(tmp_path: Path, store: WireStore, host: str = PLASMO) -> FactStore:
@@ -205,9 +216,9 @@ def test_a_read_after_a_parameter_edit_keys_the_new_values(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    wire.searched(TM)
-    wire.step(9, TM, TM_VALUES)
-    edited = {**TM_VALUES, "min_tm": "1"}
+    wire.searched(GO)
+    wire.step(9, GO, GO_VALUES)
+    edited = {**GO_VALUES, "go_typeahead": '["GO:0044217"]'}
     wire.add(
         "PUT",
         f"{USER}/steps/9/search-config",
@@ -223,8 +234,8 @@ def test_a_read_after_a_parameter_edit_keys_the_new_values(
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
-        assert facts.leaf(leaf_key("transcript", TM, TM_VALUES)) is None
-        edited_leaf = facts.leaf(leaf_key("transcript", TM, edited))
+        assert facts.leaf(leaf_key("transcript", GO, GO_VALUES)) is None
+        edited_leaf = facts.leaf(leaf_key("transcript", GO, edited))
         assert edited_leaf is not None
         assert edited_leaf.counts == Counts(total=9, display=9)
 
@@ -316,7 +327,7 @@ def test_another_site_is_ignored(tmp_path: Path, store: WireStore) -> None:
 
 
 SIGNALP_LEAF = LeafNode(key=leaf_key("transcript", SIGNALP, SIGNALP_VALUES))
-TM_LEAF = LeafNode(key=leaf_key("transcript", TM, TM_VALUES))
+GO_LEAF = LeafNode(key=leaf_key("transcript", GO, GO_VALUES))
 COUNT_READ = {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}}
 
 
@@ -342,8 +353,8 @@ def test_a_strategy_tree_makes_a_combine_node(store: WireStore) -> None:
 
     assert _trees(store, wire, 1, 2, 3) == [
         SIGNALP_LEAF,
-        TM_LEAF,
-        CombineNode(op="MINUS", left=SIGNALP_LEAF, right=TM_LEAF),
+        GO_LEAF,
+        CombineNode(op="MINUS", left=SIGNALP_LEAF, right=GO_LEAF),
     ]
 
 
@@ -352,7 +363,7 @@ def test_a_left_only_combine_is_read(store: WireStore) -> None:
     wire.add("POST", f"{USER}/strategies", TREE, {"id": 50})
 
     assert _trees(store, wire, 3) == [
-        CombineNode(op="LONLY", left=SIGNALP_LEAF, right=TM_LEAF)
+        CombineNode(op="LONLY", left=SIGNALP_LEAF, right=GO_LEAF)
     ]
 
 
@@ -402,7 +413,7 @@ def test_a_combine_whose_inputs_are_never_set_is_missing(store: WireStore) -> No
 
     assert _trees(store, wire, 1, 2, 3) == [
         SIGNALP_LEAF,
-        TM_LEAF,
+        GO_LEAF,
         Missing(what="inputs of step 3 are not set"),
     ]
 
@@ -413,7 +424,7 @@ def test_an_edited_step_and_the_tree_over_it_are_missing(store: WireStore) -> No
     wire.add(
         "PUT",
         f"{USER}/steps/2/search-config",
-        {"parameters": {**TM_VALUES, "min_tm": "1"}},
+        {"parameters": {**GO_VALUES, "go_typeahead": '["GO:0044217"]'}},
         status=204,
     )
 
@@ -635,11 +646,11 @@ def test_an_edit_that_sends_a_weight_is_refused(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    wire.step(9, TM, TM_VALUES)
+    wire.step(9, GO, GO_VALUES)
     wire.add(
         "PUT",
         f"{USER}/steps/9/search-config",
-        {"parameters": TM_VALUES, "wdkWeight": 5},
+        {"parameters": GO_VALUES, "wdkWeight": 5},
         status=204,
     )
     wire.cassette()
@@ -652,13 +663,13 @@ def test_the_default_transcript_filter_alone_is_accepted(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    wire.searched(TM)
-    wire.step(9, TM, TM_VALUES)
+    wire.searched(GO)
+    wire.step(9, GO, GO_VALUES)
     wire.add(
         "PUT",
         f"{USER}/steps/9/search-config",
         {
-            "parameters": TM_VALUES,
+            "parameters": GO_VALUES,
             "filters": [DEFAULT_FILTER],
             "columnFilters": {},
             "wdkWeight": 0,
@@ -674,7 +685,7 @@ def test_the_default_transcript_filter_alone_is_accepted(
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
-        assert facts.leaf(leaf_key("transcript", TM, TM_VALUES)) is not None
+        assert facts.leaf(leaf_key("transcript", GO, GO_VALUES)) is not None
 
 
 def test_two_whole_reads_with_other_ids_are_refused(
@@ -792,3 +803,66 @@ def test_a_record_type_read_in_another_cassette_keys_the_leaf(
         leaf = facts.leaf(SIGNALP_LEAF.key)
         assert leaf is not None
         assert leaf.bits == FrozenBitMap([0, 1, 2])
+
+
+PF = "Plasmodium falciparum 3D7"
+
+
+def test_a_recorded_transmembrane_leaf_is_a_threshold(store: WireStore) -> None:
+    wire = Recorder(store)
+    wire.searched(TM)
+    wire.step(2, TM, TM_VALUES)
+
+    assert _trees(store, wire, 2) == [
+        ThresholdNode(
+            search=TM,
+            organisms=frozenset({PF}),
+            column="tm_count",
+            low=Decimal(2),
+            high=Decimal(99),
+        )
+    ]
+
+
+EXONS = "GenesByExonCount"
+
+
+@pytest.mark.parametrize(
+    ("scope", "column"), [("Transcript", "exon_count"), ("Gene", "gene_exon_count")]
+)
+def test_an_exon_count_leaf_reads_the_column_of_its_scope(
+    scope: str, column: str
+) -> None:
+    parameters = {
+        "organism": f'["{PF}", "Plasmodium vivax P01"]',
+        "scope": scope,
+        "num_exons_gte": "2",
+        "num_exons_lte": "3.5",
+    }
+    assert threshold_node(EXONS, parameters) == ThresholdNode(
+        search=EXONS,
+        organisms=frozenset({PF, "Plasmodium vivax P01"}),
+        column=column,
+        low=Decimal(2),
+        high=Decimal("3.5"),
+    )
+
+
+def test_another_search_is_no_threshold() -> None:
+    assert threshold_node(SIGNALP, SIGNALP_VALUES) is None
+    assert threshold_node(GO, GO_VALUES) is None
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {**TM_VALUES, "min_tm": "two"},
+        {"organism": TM_VALUES["organism"], "max_tm": "99"},
+        {**TM_VALUES, "weight": "1"},
+    ],
+)
+def test_a_threshold_leaf_with_other_parameters_is_refused(
+    parameters: dict[str, str],
+) -> None:
+    with pytest.raises(ValidationError):
+        threshold_node(TM, parameters)

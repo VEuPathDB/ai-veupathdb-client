@@ -134,11 +134,11 @@ class FactStore:
             (RecordId.model_validate(dict(row)) for row in rows),
             self._put_record,
         )
-        self._organisms: dict[int, str] = {
-            i: row["organism"]
-            for i, row in enumerate(rows)
-            if row["organism"] is not None
-        }
+        self._organisms: dict[int, str] = {}
+        self._by_organism: dict[str, list[int]] = {}
+        for i, row in enumerate(rows):
+            if row["organism"] is not None:
+                self._place(i, row["organism"])
 
     @classmethod
     def open(cls, path: Path) -> FactStore:
@@ -266,10 +266,19 @@ class FactStore:
             message = f"transcript {transcript} is in {held}, not {organism}"
             raise ValueError(message)
         self._db.execute("UPDATE records SET organism = ? WHERE idx = ?", (organism, i))
+        self._place(i, organism)
+
+    def _place(self, i: int, organism: str) -> None:
         self._organisms[i] = organism
+        self._by_organism.setdefault(organism, []).append(i)
 
     def organism(self, i: int) -> str | None:
         return self._organisms.get(i)
+
+    def transcripts_in(self, organism: str) -> FrozenBitMap | Missing:
+        if not self.universe_read(organism):
+            return Missing(what=f"record universe of {organism}")
+        return FrozenBitMap(self._by_organism.get(organism, ()))
 
     def _check_targets(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
         for relation in relations:

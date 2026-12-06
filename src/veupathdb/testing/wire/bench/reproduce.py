@@ -16,7 +16,7 @@ from veupathdb.testing.wire.bench.from_recordings import (
     search_definitions,
 )
 from veupathdb.testing.wire.bench.records import Counts
-from veupathdb.testing.wire.bench.tree import LeafNode, Node
+from veupathdb.testing.wire.bench.tree import LeafNode, Node, ThresholdNode
 from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
 from veupathdb.testing.wire.store import WireStore
 
@@ -51,7 +51,7 @@ class _Judged(BaseModel, frozen=True):
 def _kinds(report: StepReport) -> list[Kind]:
     count = _COUNT_KIND[report.kind]
     if (
-        count == "leaf_count"
+        (count == "leaf_count" and not isinstance(report.tree, ThresholdNode))
         or isinstance(report.answer, Missing)
         or not report.answer.meta.whole()
     ):

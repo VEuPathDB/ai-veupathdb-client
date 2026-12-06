@@ -26,6 +26,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     SentConfig,
     StepCreate,
     StepTreeWrite,
+    threshold_node,
 )
 from veupathdb.testing.wire.models import Cassette, Exchange
 from veupathdb.testing.wire.store import WireStore
@@ -266,7 +267,10 @@ class _Steps:
 
     def _leaf(self, spec: _Step) -> Node | Missing:
         call = self._call_of(spec)
-        return call if isinstance(call, Missing) else LeafNode(key=call.key())
+        if isinstance(call, Missing):
+            return call
+        threshold = threshold_node(spec.search, spec.parameters)
+        return LeafNode(key=call.key()) if threshold is None else threshold
 
     def _combine(self, step: int, spec: _Step) -> Node | Missing:
         primary, secondary = self._inputs.get(step, (None, None))

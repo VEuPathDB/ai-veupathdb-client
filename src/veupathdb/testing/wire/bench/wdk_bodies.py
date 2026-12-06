@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -16,7 +17,7 @@ from pydantic.alias_generators import to_camel
 from veupathdb.domain import WDKRecordIdPart
 from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.bench.records import Counts, RecordId
-from veupathdb.testing.wire.bench.tree import Op
+from veupathdb.testing.wire.bench.tree import Op, ThresholdNode
 from veupathdb.wdk import WDKFilterValue, WDKStepTree
 
 _PARTS = TypeAdapter(list[WDKRecordIdPart])
@@ -118,6 +119,57 @@ class BooleanParameters(_Plain):
 class OrthologParameters(_Plain):
     organism: Json[list[str]]
     is_syntenic: Literal["yes", "no"] = Field(alias="isSyntenic")
+
+
+class _Bounded(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    organism: Json[list[str]]
+
+
+class _TransmembraneParameters(_Bounded):
+    min_tm: Decimal
+    max_tm: Decimal
+
+    def node(self, search: str) -> ThresholdNode:
+        return ThresholdNode(
+            search=search,
+            organisms=frozenset(self.organism),
+            column="tm_count",
+            low=self.min_tm,
+            high=self.max_tm,
+        )
+
+
+_EXON_COLUMNS = {"Transcript": "exon_count", "Gene": "gene_exon_count"}
+
+
+class _ExonCountParameters(_Bounded):
+    scope: Literal["Transcript", "Gene"]
+    num_exons_gte: Decimal
+    num_exons_lte: Decimal
+
+    def node(self, search: str) -> ThresholdNode:
+        return ThresholdNode(
+            search=search,
+            organisms=frozenset(self.organism),
+            column=_EXON_COLUMNS[self.scope],
+            low=self.num_exons_gte,
+            high=self.num_exons_lte,
+        )
+
+
+_THRESHOLDS: dict[str, type[_TransmembraneParameters | _ExonCountParameters]] = {
+    "GenesByTransmembraneDomains": _TransmembraneParameters,
+    "GenesByExonCount": _ExonCountParameters,
+}
+
+
+def threshold_node(search: str, parameters: dict[str, str]) -> ThresholdNode | None:
+    shape = _THRESHOLDS.get(search)
+    if shape is None:
+        return None
+    return shape.model_validate(parameters).node(search)
 
 
 class _SearchParameter(_Wdk):

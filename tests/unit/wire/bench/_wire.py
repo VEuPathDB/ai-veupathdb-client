@@ -19,6 +19,14 @@ TM_VALUES = {
     "min_tm": "2",
     "organism": '["Plasmodium falciparum 3D7"]',
 }
+GO = "GenesByGoTerm"
+GO_VALUES = {
+    "go_term": "N/A",
+    "go_term_evidence": '["Curated", "Computed"]',
+    "go_term_slim": "No",
+    "go_typeahead": '["GO:0003735"]',
+    "organism": '["Plasmodium falciparum 3D7"]',
+}
 WHOLE = {
     "attributes": ["primary_key"],
     "pagination": {"offset": 0, "numRecords": 10000},
@@ -133,9 +141,9 @@ def transcripts(genes: int, extra: int) -> list[tuple[str, str]]:
 def combine_cassette(store: WireStore, operator: str) -> Recorder:
     wire = Recorder(store)
     wire.searched(SIGNALP)
-    wire.searched(TM)
+    wire.searched(GO)
     wire.step(1, SIGNALP, SIGNALP_VALUES)
-    wire.step(2, TM, TM_VALUES)
+    wire.step(2, GO, GO_VALUES)
     wire.step(
         3,
         BOOLEAN,

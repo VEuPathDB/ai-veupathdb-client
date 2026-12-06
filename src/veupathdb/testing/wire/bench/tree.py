@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -26,7 +27,19 @@ class OrthologNode(BaseModel, frozen=True):
     syntenic: bool
 
 
-Node = Annotated[LeafNode | CombineNode | OrthologNode, Field(discriminator="kind")]
+class ThresholdNode(BaseModel, frozen=True):
+    kind: Literal["threshold"] = "threshold"
+    search: str
+    organisms: frozenset[str]
+    column: str
+    low: Decimal
+    high: Decimal
+
+
+Node = Annotated[
+    LeafNode | CombineNode | OrthologNode | ThresholdNode,
+    Field(discriminator="kind"),
+]
 
 CombineNode.model_rebuild()
 OrthologNode.model_rebuild()
