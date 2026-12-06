@@ -437,3 +437,27 @@ def test_a_cut_pair_read_is_marked_and_stays_unread(tmp_path: Path) -> None:
         assert reopened.cut(PF_PV)
         assert not reopened.cut(PF_PV.model_copy(update={"syntenic": True}))
         assert reopened.relation(PF_PV, "G1") is None
+
+
+def _written(path: Path, keys: list[str]) -> str:
+    with FactStore.open(path) as store:
+        store.index.add(_record("G1", "G1.1"))
+        store.index.add(_record("G1", "G1.2"))
+        store.index.add(_record("G2", "G2.1"))
+        for key in keys:
+            store.put_leaf(key, _leaf(FrozenBitMap([0, 1, 2]), [2, 0, 1]))
+        store.put_alias("b", "G2")
+        store.put_alias("a", "G1")
+        return store.digest()
+
+
+def test_the_digest_does_not_depend_on_the_order_of_writes(tmp_path: Path) -> None:
+    one = _written(tmp_path / "one.sqlite", ["x", "y", "z"])
+    two = _written(tmp_path / "two.sqlite", ["z", "x", "y"])
+
+    assert one == two
+    with (
+        sqlite3.connect(tmp_path / "one.sqlite") as first,
+        sqlite3.connect(tmp_path / "two.sqlite") as second,
+    ):
+        assert list(first.iterdump()) != list(second.iterdump())

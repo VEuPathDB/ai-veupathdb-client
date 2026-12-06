@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
@@ -70,6 +71,18 @@ CREATE TABLE IF NOT EXISTS aliases (
 );
 """
 
+SqlValue = bytes | str | int | float | None
+_DUMPS: dict[str, str] = {
+    "aliases": "SELECT * FROM aliases",
+    "attributes": "SELECT * FROM attributes",
+    "keyed": "SELECT * FROM keyed",
+    "leaves": "SELECT * FROM leaves",
+    "ortholog_cuts": "SELECT * FROM ortholog_cuts",
+    "ortholog_reads": "SELECT * FROM ortholog_reads",
+    "records": "SELECT * FROM records",
+    "relations": "SELECT * FROM relations",
+    "universes": "SELECT * FROM universes",
+}
 _PARAMETERS = TypeAdapter(dict[str, str])
 _ORDER = TypeAdapter(list[int])
 
@@ -95,6 +108,20 @@ class UniverseRecord(BaseModel, frozen=True):
     id: RecordId
     organism: str
     attributes: dict[str, str | None] = Field(default_factory=dict)
+
+
+def _typed(value: SqlValue) -> list[str | None]:
+    match value:
+        case None:
+            return ["null", None]
+        case bytes():
+            return ["blob", value.hex()]
+        case str():
+            return ["text", value]
+        case int():
+            return ["integer", str(value)]
+        case float():
+            return ["real", repr(value)]
 
 
 def _agree(fact: str, what: str, held: object, read: object) -> None:
@@ -174,8 +201,24 @@ class FactStore:
         self._db.commit()
 
     def digest(self) -> str:
-        dumped = "\n".join(self._db.iterdump())
-        return hashlib.sha256(dumped.encode()).hexdigest()
+        tables = {
+            row[0]
+            for row in self._db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        if tables != _DUMPS.keys():
+            message = f"the fact store holds tables {sorted(tables)}"
+            raise ValueError(message)
+        dumped = {
+            table: sorted(
+                json.dumps([_typed(value) for value in row])
+                for row in self._db.execute(query)
+            )
+            for table, query in _DUMPS.items()
+        }
+        canonical = json.dumps(dumped, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode()).hexdigest()
 
     def close(self) -> None:
         self._db.commit()
