@@ -65,8 +65,6 @@ def _placed(segments: list[str], rules: Mapping[str, tuple[str, ...]]) -> list[s
 
 
 def _template(path: str) -> str:
-    if _SITE_PAGE.fullmatch(path):
-        return "/{p}/app"
     segments = path.strip("/").split("/")
     match segments[0]:
         case "eda":
@@ -80,6 +78,8 @@ def _template(path: str) -> str:
 
 
 def shape_of(method: str, path: str) -> Shape:
+    if _SITE_PAGE.fullmatch(path):
+        return Shape(method=method, template="/{p}/app")
     stripped = _SERVICE.sub("", path, count=1) or "/"
     return Shape(method=method, template=_template(stripped))
 
@@ -120,7 +120,7 @@ CLASSES: Mapping[str, ShapeClass] = MappingProxyType(
         "POST /users/{u}/steps/{id}/analyses": "state",
         "POST /users/{u}/steps/{id}/analyses/{a}/result": "state",
         "GET /users/{u}/steps/{id}/analyses/{a}/result/status": "state",
-        "GET /users/{u}/steps/{id}/analyses/{a}/result": "computed",
+        "GET /users/{u}/steps/{id}/analyses/{a}/result": "keyed",
         "POST /users/{u}/strategies/{id}/duplicated-step-tree": "state",
         "PUT /users/{u}/steps/{id}/search-config": "state",
         "DELETE /users/{u}/steps/{id}": "state",

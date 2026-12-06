@@ -119,3 +119,13 @@ def test_an_eda_job_names_its_id() -> None:
     assert shape_of("GET", "/eda/jobs/abc123") == Shape(
         method="GET", template="/eda/jobs/{id}"
     )
+
+
+def test_a_service_path_ending_in_app_is_not_the_site_page() -> None:
+    assert shape_of("GET", "/plasmo.qa/service/record-types/app") == Shape(
+        method="GET", template="/record-types/{rt}"
+    )
+
+
+def test_a_step_analysis_result_is_keyed() -> None:
+    assert CLASSES["GET /users/{u}/steps/{id}/analyses/{a}/result"] == "keyed"
