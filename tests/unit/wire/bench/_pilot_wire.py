@@ -25,7 +25,7 @@ from veupathdb.testing.wire.bench.fill_plan import (
     plan_trees,
     plan_universes,
 )
-from veupathdb.testing.wire.bench.plan import ORTHOLOGS, PlanInputs
+from veupathdb.testing.wire.bench.plan import ORTHOLOGS, PlanInputs, write_inputs
 from veupathdb.testing.wire.models import Cassette, Exchange
 
 PF = ORGANISMS[0]
@@ -294,6 +294,7 @@ def pilot_store(
 ) -> WireStore:
     plan = WireStore(root / "plan")
     inputs = PlanInputs(seed=1, organisms=[PF, PV], searches=SEARCHES)
+    write_inputs(plan, inputs)
     plan_setup(plan, inputs)
     plan_universes(plan, inputs)
     plan_pairs(plan, inputs)

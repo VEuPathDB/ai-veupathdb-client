@@ -15,8 +15,6 @@ from veupathdb.testing.wire.bench.tree import (
     column_value,
 )
 
-UNORDERED = Missing(what="record order of the answer")
-
 
 class Answer(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -176,5 +174,5 @@ def page(
     if num_records == 0:
         return []
     if answer.order is None:
-        return UNORDERED
+        return Missing(what="record order of the answer")
     return answer.order[offset : offset + num_records]

@@ -74,6 +74,7 @@ def _parser() -> argparse.ArgumentParser:
     reproducing.add_argument("--site", required=True)
     checking = commands.add_parser("bench-pilot-check")
     checking.add_argument("--wire", type=Path, required=True)
+    checking.add_argument("--plan", type=Path, required=True)
     checking.add_argument("--site", required=True)
     checking.add_argument("--facts", type=Path, default=None)
     planning = commands.add_parser("bench-plan")
@@ -108,6 +109,9 @@ def _plan(args: argparse.Namespace) -> None:
 
 @contextmanager
 def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore]:
+    if kept is not None and kept.exists():
+        message = f"{kept} already exists; the check writes a new fact store"
+        raise SystemExit(message)
     with tempfile.TemporaryDirectory() as scratch:
         out = kept or Path(scratch) / "facts.sqlite"
         facts_from_wire(store, site, out)
@@ -124,10 +128,11 @@ def _reproduce(wire: Path, site: str) -> int:
     return 1 if any(verdict.outcome == "differs" for verdict in verdicts) else 0
 
 
-def _pilot_check(wire: Path, site: str, kept: Path | None) -> int:
-    store = WireStore(wire)
-    with _facts(store, site, kept) as facts:
-        report = pilot_check(store, site, facts)
+def _pilot_check(args: argparse.Namespace) -> int:
+    store = WireStore(args.wire)
+    plan = load_plan(WireStore(args.plan))
+    with _facts(store, args.site, args.facts) as facts:
+        report = pilot_check(store, plan, args.site, facts)
     for line in report.lines():
         sys.stdout.write(f"{line}\n")
     return 1 if report.problems() else 0
@@ -135,7 +140,7 @@ def _pilot_check(wire: Path, site: str, kept: Path | None) -> int:
 
 def _checked(args: argparse.Namespace) -> int:
     if args.command == "bench-pilot-check":
-        return _pilot_check(args.wire, args.site, args.facts)
+        return _pilot_check(args)
     return _reproduce(args.wire, args.site)
 
 

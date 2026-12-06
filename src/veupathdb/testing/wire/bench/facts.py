@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -73,8 +74,14 @@ _PARAMETERS = TypeAdapter(dict[str, str])
 _ORDER = TypeAdapter(list[int])
 
 
+class MissingKind(StrEnum):
+    FACT = "fact"
+    COMPUTED_ORDER = "computed order"
+
+
 class Missing(BaseModel, frozen=True):
     what: str
+    kind: MissingKind = MissingKind.FACT
 
 
 class OrthologRead(BaseModel, frozen=True):
@@ -430,12 +437,6 @@ class FactStore:
             "INSERT OR IGNORE INTO universes (organism) VALUES (?)",
             [(organism,) for organism in organisms],
         )
-
-    def universes(self) -> list[str]:
-        rows = self._db.execute(
-            "SELECT organism FROM universes ORDER BY organism"
-        ).fetchall()
-        return [str(row[0]) for row in rows]
 
     def universe_read(self, organism: str) -> bool:
         row = self._db.execute(

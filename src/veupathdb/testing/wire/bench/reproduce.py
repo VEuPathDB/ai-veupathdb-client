@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
-from veupathdb.testing.wire.bench.facts import FactStore, Missing
+from veupathdb.testing.wire.bench.facts import FactStore, Missing, MissingKind
 from veupathdb.testing.wire.bench.from_recordings import (
     StepKind,
     StepReport,
@@ -18,8 +18,14 @@ from veupathdb.testing.wire.bench.from_recordings import (
     searched_reports,
 )
 from veupathdb.testing.wire.bench.records import Counts
-from veupathdb.testing.wire.bench.tree import LeafNode, Node, ThresholdNode
-from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
+from veupathdb.testing.wire.bench.tree import (
+    CombineNode,
+    LeafNode,
+    Node,
+    OrthologNode,
+    ThresholdNode,
+)
+from veupathdb.testing.wire.bench.wdk_bodies import Pagination, ReportAnswer
 from veupathdb.testing.wire.store import WireStore
 
 Kind = Literal["leaf_count", "step_count", "step_ids", "orthologs", "page"]
@@ -27,6 +33,10 @@ Outcome = Literal["equal", "differs", "outside"]
 
 _KEY = re.compile(r"\b[0-9a-f]{64}\b")
 _NUMBER = re.compile(r"\b\d+\b")
+
+COMPUTED_ORDER = Missing(
+    what="record order of the answer", kind=MissingKind.COMPUTED_ORDER
+)
 
 _COUNT_KIND: dict[StepKind | None, Kind] = {
     "leaf": "leaf_count",
@@ -43,11 +53,17 @@ class Verdict(BaseModel, frozen=True):
     kind: Kind
     outcome: Outcome
     detail: str
+    miss: MissingKind | None = None
 
 
 class _Judged(BaseModel, frozen=True):
     outcome: Outcome
     detail: str
+    miss: MissingKind | None = None
+
+
+def _outside(missing: Missing) -> _Judged:
+    return _Judged(outcome="outside", detail=missing.what, miss=missing.kind)
 
 
 class EvaluatedReport(BaseModel, frozen=True):
@@ -108,6 +124,38 @@ def _ids(recorded: ReportAnswer, answer: Answer, facts: FactStore) -> _Judged:
     return _Judged(outcome="differs", detail=detail)
 
 
+def computed(node: Node | Missing) -> bool:
+    match node:
+        case CombineNode() | OrthologNode():
+            return True
+        case _:
+            return False
+
+
+def _unordered(node: Node | Missing) -> Missing:
+    match node:
+        case CombineNode() | OrthologNode():
+            return COMPUTED_ORDER
+        case LeafNode(key=key):
+            return Missing(what=f"record order of leaf {key}")
+        case _:
+            return Missing(what="record order of the answer")
+
+
+def page_of(
+    report: StepReport, answer: Answer, window: Pagination
+) -> list[int] | Missing:
+    request = report.request
+    if request.report_config.sorting:
+        return Missing(what="a page read under its own sorting")
+    representative = request.representative_only()
+    if answer.order is None and not representative:
+        return _unordered(report.tree)
+    return page(
+        answer, window.offset, window.num_records, representative_only=representative
+    )
+
+
 def _page(
     report: StepReport, recorded: ReportAnswer, answer: Answer, facts: FactStore
 ) -> _Judged:
@@ -115,16 +163,9 @@ def _page(
     if paged is None:
         message = f"report {report.seq} reads no page"
         raise ValueError(message)
-    if report.request.report_config.sorting:
-        return _Judged(outcome="outside", detail="a page read under its own sorting")
-    held = page(
-        answer,
-        paged.offset,
-        paged.num_records,
-        representative_only=report.request.representative_only(),
-    )
+    held = page_of(report, answer, paged)
     if isinstance(held, Missing):
-        return _Judged(outcome="outside", detail=held.what)
+        return _outside(held)
     read = recorded_ids(recorded, facts)
     if held == read:
         return _Judged(
@@ -175,12 +216,12 @@ def _answer(tree: Node, facts: FactStore) -> Answer | Missing:
             return answer
 
 
-def _verdicts(one: EvaluatedReport, facts: FactStore) -> list[Verdict]:
+def verdicts_of(one: EvaluatedReport, facts: FactStore) -> list[Verdict]:
     evaluated = one.evaluated
     verdicts: list[Verdict] = []
     for kind in _kinds(one.report):
         if isinstance(evaluated, Missing):
-            judged = _Judged(outcome="outside", detail=evaluated.what)
+            judged = _outside(evaluated)
         else:
             judged = _judged(kind, one.report, evaluated, facts)
         verdicts.append(
@@ -190,6 +231,7 @@ def _verdicts(one: EvaluatedReport, facts: FactStore) -> list[Verdict]:
                 kind=kind,
                 outcome=judged.outcome,
                 detail=judged.detail,
+                miss=judged.miss,
             )
         )
     return verdicts
@@ -216,7 +258,7 @@ def reproduce(store: WireStore, site_host: str, facts: FactStore) -> list[Verdic
     return [
         verdict
         for one in evaluated_reports(store, site_host, facts)
-        for verdict in _verdicts(one, facts)
+        for verdict in verdicts_of(one, facts)
     ]
 
 

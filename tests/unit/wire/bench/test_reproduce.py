@@ -98,8 +98,15 @@ def _verdict(
             "kind": kind,
             "outcome": outcome,
             "detail": detail,
+            "miss": _miss(outcome, detail),
         }
     )
+
+
+def _miss(outcome: str, detail: str) -> str | None:
+    if outcome != "outside":
+        return None
+    return "computed order" if detail == "record order of the answer" else "fact"
 
 
 def test_a_whole_read_whose_ids_disagree_with_its_count_is_refused(
@@ -457,3 +464,33 @@ def test_a_threshold_search_report_is_judged_in_ids_and_counts(
         _verdict(0, "leaf_count", "outside", missing),
         _verdict(0, "step_ids", "outside", missing),
     ]
+
+
+def test_a_page_of_a_leaf_without_order_is_a_fact_miss(
+    tmp_path: Path, store: WireStore
+) -> None:
+    sorted_whole = {**WHOLE, "sorting": [{"attributeName": "gene", "direction": "ASC"}]}
+    _paged_leaf_after(store, sorted_whole)
+
+    verdict = _verdicts(tmp_path, store)[-1]
+    assert (verdict.kind, verdict.outcome, verdict.miss) == ("page", "outside", "fact")
+    assert verdict.detail.startswith("record order of leaf ")
+
+
+def test_a_page_of_a_computed_node_is_a_computed_order_miss(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _intersect(store)
+    _read(wire, 3, BOTH[:1], 3, 3)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[-1].miss == "computed order"
+
+
+def _paged_leaf_after(store: WireStore, whole: object) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    _read(wire, 1, LEFT, 5, 4, whole)
+    _read(wire, 1, LEFT[1:3], 5, 4, PAGE)
+    wire.cassette()

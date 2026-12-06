@@ -3,6 +3,10 @@ from pathlib import Path
 
 import pytest
 from tests.unit.wire.bench._pilot_wire import (
+    A1,
+    A2,
+    B1,
+    C1,
     DIFFERING,
     EQUAL,
     OVER_A_CUT,
@@ -14,28 +18,33 @@ from tests.unit.wire.bench._pilot_wire import (
 )
 from tests.unit.wire.bench._wire import PLASMO
 
+from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.__main__ import main
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import FillLeft
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.pilot_check import PilotReport, pilot_check
+from veupathdb.testing.wire.bench.plan import load_plan
 
 CLEAN = (EQUAL, PAIRED)
 ORDER = "record order of the answer"
 CUT = f"ortholog read cut: {PF} -> {PV} syntenic=yes"
+RULE = "of computed nodes by gene_source_id, source_id, project_id ascending"
+NONE_LEFT = FillLeft()
 
 
 def _report(
     tmp_path: Path,
     trees: Sequence[PilotTree],
-    left: FillLeft | None = None,
+    left: FillLeft | None = NONE_LEFT,
     dropped: Sequence[str] = (),
 ) -> PilotReport:
     store = pilot_store(tmp_path, trees, left, dropped)
     out = tmp_path / "facts.sqlite"
     facts_from_wire(store, PLASMO, out)
+    plan = load_plan(WireStore(tmp_path / "plan"))
     with FactStore.open(out) as facts:
-        return pilot_check(store, PLASMO, facts)
+        return pilot_check(store, plan, PLASMO, facts)
 
 
 def _of(report: PilotReport, cassette: str) -> list[tuple[int, str, str, str]]:
@@ -48,6 +57,10 @@ def _of(report: PilotReport, cassette: str) -> list[tuple[int, str, str, str]]:
 
 def _tree(at: int) -> str:
     return f"bench/trees/{at:03d}"
+
+
+def _order(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.startswith("order of")]
 
 
 def test_an_equal_tree_is_equal_in_ids_and_counts(tmp_path: Path) -> None:
@@ -68,7 +81,7 @@ def test_an_equal_tree_is_equal_in_ids_and_counts(tmp_path: Path) -> None:
 
 
 def test_a_pilot_of_equal_answers_is_clean(tmp_path: Path) -> None:
-    report = _report(tmp_path, CLEAN, FillLeft())
+    report = _report(tmp_path, CLEAN)
 
     assert report.problems() == []
     assert report.lines()[-1] == "pilot clean"
@@ -90,15 +103,28 @@ def test_a_differing_tree_differs_and_the_pilot_is_not_clean(tmp_path: Path) -> 
     assert report.lines()[-1] == "pilot not clean: 3 verdicts differ"
 
 
-def test_the_report_counts_pages_the_primary_key_order_would_match(
-    tmp_path: Path,
-) -> None:
-    report = _report(tmp_path, (EQUAL, DIFFERING))
+def test_the_order_lines_count_whole_reads_and_pages_apart(tmp_path: Path) -> None:
+    assert _order(_report(tmp_path / "a", CLEAN).lines()) == [
+        f"order of whole reads {RULE}: 1 match, 0 mismatch, 2 uninformative",
+        f"order of pages {RULE}: 1 match, 0 mismatch, 0 uninformative",
+    ]
+    assert _order(_report(tmp_path / "b", (EQUAL, DIFFERING)).lines()) == [
+        f"order of whole reads {RULE}: 1 match, 1 mismatch, 0 uninformative",
+        f"order of pages {RULE}: 1 match, 1 mismatch, 0 uninformative",
+    ]
 
-    assert (
-        "page order gene_source_id, source_id, project_id ascending:"
-        " 1 of 2 recorded pages of computed nodes match"
-    ) in report.lines()
+
+def test_a_reversed_order_with_an_empty_page_never_matches(tmp_path: Path) -> None:
+    reversed_tree = EQUAL.model_copy(
+        update={"recorded": [C1, B1, A2, A1], "offset": 10}
+    )
+
+    lines = _report(tmp_path, (reversed_tree,)).lines()
+
+    assert _order(lines) == [
+        f"order of whole reads {RULE}: 0 match, 1 mismatch, 0 uninformative",
+        f"order of pages {RULE}: 0 match, 0 mismatch, 1 uninformative",
+    ]
 
 
 def test_a_threshold_sample_is_judged_in_ids_and_counts(tmp_path: Path) -> None:
@@ -138,10 +164,41 @@ def test_a_self_pair_not_read_has_no_answer(tmp_path: Path) -> None:
     report = _report(tmp_path, CLEAN, dropped=["bench/pairs/00-"])
 
     read = f"{PF} -> {PF} syntenic=yes"
+    pair = "bench/pairs/00-plasmodium-falciparum-3d7--plasmodium-falciparum-3d7--yes"
     assert f"orthology {read}: outside, ortholog read missing: {read}" in (
         report.lines()
     )
-    assert report.problems() == [f"the self pair {read} has no measured answer"]
+    assert report.problems() == [
+        f"the filled store lacks 1 planned cassettes: {pair}",
+        f"the self pair {read} has no measured answer: ortholog read missing: {read}",
+    ]
+
+
+def test_a_planned_organism_without_its_universe_is_named(tmp_path: Path) -> None:
+    report = _report(tmp_path, CLEAN, dropped=["bench/universe/1-"])
+
+    missing = f"record universe of {PV}"
+    assert f"orthology {PV} -> {PV} syntenic=yes: outside, {missing}" in (
+        report.lines()
+    )
+    assert report.problems()[1:] == [
+        f"the self pair {PV} -> {PV} syntenic=yes has no measured answer: {missing}",
+        f"the self pair {PV} -> {PV} syntenic=no has no measured answer: {missing}",
+    ]
+
+
+def test_a_stopped_fill_that_lacks_planned_trees_is_not_clean(tmp_path: Path) -> None:
+    report = _report(tmp_path, CLEAN, dropped=[_tree(1)])
+
+    assert report.problems() == [
+        f"the filled store lacks 1 planned cassettes: {_tree(1)}"
+    ]
+
+
+def test_a_store_without_fill_left_is_not_clean(tmp_path: Path) -> None:
+    report = _report(tmp_path, CLEAN, left=None)
+
+    assert report.problems() == ["fill-left.json is absent"]
 
 
 def test_a_tree_over_a_cut_pair_is_outside_with_the_cut_reason(
@@ -171,28 +228,40 @@ def test_leftovers_are_printed_and_the_pilot_is_not_clean(tmp_path: Path) -> Non
     ]
 
 
+def _command(store: WireStore, root: Path, *extra: str) -> list[str]:
+    return [
+        "bench-pilot-check",
+        "--wire",
+        str(store.root),
+        "--plan",
+        str(root / "plan"),
+        "--site",
+        PLASMO,
+        *extra,
+    ]
+
+
 def test_the_command_checks_a_clean_pilot(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = pilot_store(tmp_path, CLEAN, FillLeft())
+    store = pilot_store(tmp_path, CLEAN, NONE_LEFT)
     facts = tmp_path / "kept.sqlite"
 
-    main(
-        [
-            "bench-pilot-check",
-            "--wire",
-            str(store.root),
-            "--site",
-            PLASMO,
-            "--facts",
-            str(facts),
-        ]
-    )
+    main(_command(store, tmp_path, "--facts", str(facts)))
 
     printed = capsys.readouterr().out.splitlines()
     assert printed[-1] == "pilot clean"
     assert "step_ids equal 4" in printed
     assert facts.is_file()
+
+
+def test_the_command_refuses_a_facts_path_that_exists(tmp_path: Path) -> None:
+    store = pilot_store(tmp_path, CLEAN, NONE_LEFT)
+    facts = tmp_path / "kept.sqlite"
+    facts.write_bytes(b"")
+
+    with pytest.raises(SystemExit, match="already exists"):
+        main(_command(store, tmp_path, "--facts", str(facts)))
 
 
 def test_the_command_exits_non_zero_on_leftovers(
@@ -201,7 +270,7 @@ def test_the_command_exits_non_zero_on_leftovers(
     store = pilot_store(tmp_path, CLEAN, FillLeft(remaining=["strategies/5003"]))
 
     with pytest.raises(SystemExit) as stopped:
-        main(["bench-pilot-check", "--wire", str(store.root), "--site", PLASMO])
+        main(_command(store, tmp_path))
 
     assert stopped.value.code == 1
     printed = capsys.readouterr().out.splitlines()
