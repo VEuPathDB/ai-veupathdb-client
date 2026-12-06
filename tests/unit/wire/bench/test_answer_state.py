@@ -278,8 +278,19 @@ def test_a_created_leaf_step_reads_back_in_the_recorded_fieldfield_shape(
                 "value": {"values": ["Y"]},
             }
         ],
-        "parameters": GO_ONE,
+        "parameters": {**GO_ONE, "go_term_evidence": '["Curated","Computed"]'},
     }
+
+
+def test_a_value_no_recording_read_back_reads_as_sent(snapshot: Snapshot) -> None:
+    case = CaseState("a")
+    step = _step(snapshot, case, GO, GO_TWO, "GO two")
+
+    read = _object(_json(_send(snapshot, case, "GET", f"{STEPS}/{step}")))
+
+    parameters = _object(_object(read["searchConfig"])["parameters"])
+    assert parameters["go_typeahead"] == GO_TWO["go_typeahead"]
+    assert parameters["go_term_evidence"] == '["Curated","Computed"]'
 
 
 def test_a_created_combine_reads_back_with_the_recorded_union_filter(

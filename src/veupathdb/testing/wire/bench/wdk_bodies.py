@@ -52,6 +52,27 @@ class _Plain(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
 
+class _ReadConfig(_Wdk):
+    parameters: dict[str, str] = Field(default_factory=dict)
+
+
+STEP_INPUTS = ("bq_left_op_", "bq_right_op_", "gene_result")
+
+
+def is_step_input(name: str) -> bool:
+    return name.startswith(STEP_INPUTS)
+
+
+class ReadStep(_Wdk):
+    id: int
+    search_name: str
+    search_config: _ReadConfig
+
+
+class ReadStrategy(_Wdk):
+    steps: dict[int, ReadStep] = Field(default_factory=dict)
+
+
 _DEFAULT_FILTER = WDKFilterValue(
     name="matched_transcript_filter_array", value={"values": ["Y"]}
 )

@@ -868,3 +868,87 @@ def test_a_threshold_leaf_with_other_parameters_is_refused(
 ) -> None:
     with pytest.raises(ValidationError):
         threshold_node(TM, parameters)
+
+
+def _read_back(wire: Recorder, step: int, parameters: dict[str, str]) -> None:
+    wire.add(
+        "GET",
+        f"{USER}/steps/{step}",
+        response={
+            "id": step,
+            "searchName": GO,
+            "searchConfig": {"parameters": parameters},
+        },
+    )
+
+
+def test_a_step_read_learns_how_wdk_returns_each_sent_value(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(GO)
+    wire.step(1, GO, GO_VALUES)
+    _read_back(wire, 1, {**GO_VALUES, "go_term_evidence": '["Curated","Computed"]'})
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        evidence = facts.parameter_value(
+            GO, "go_term_evidence", GO_VALUES["go_term_evidence"]
+        )
+        slim = facts.parameter_value(GO, "go_term_slim", "No")
+        unseen = facts.parameter_value(GO, "go_term_slim", "Yes")
+
+    assert (evidence, slim, unseen) == ('["Curated","Computed"]', "No", None)
+
+
+def test_a_strategy_read_learns_values_and_skips_step_inputs(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(BOOLEAN)
+    sent = {
+        "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass": "",
+        "bq_operator": "UNION",
+    }
+    wire.step(3, BOOLEAN, sent)
+    read = {
+        "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass": "1",
+        "bq_operator": "UNION",
+    }
+    wire.add(
+        "GET",
+        f"{USER}/strategies/9",
+        response={
+            "steps": {
+                "3": {
+                    "id": 3,
+                    "searchName": BOOLEAN,
+                    "searchConfig": {"parameters": read},
+                }
+            }
+        },
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        operator = facts.parameter_value(BOOLEAN, "bq_operator", "UNION")
+        left = facts.parameter_value(
+            BOOLEAN, "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass", ""
+        )
+
+    assert (operator, left) == ("UNION", None)
+
+
+def test_two_reads_of_one_sent_value_that_disagree_are_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(GO)
+    wire.step(1, GO, GO_VALUES)
+    _read_back(wire, 1, {**GO_VALUES, "go_term_slim": "no"})
+    wire.step(2, GO, GO_VALUES)
+    _read_back(wire, 2, {**GO_VALUES, "go_term_slim": "NO"})
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="go_term_slim"):
+        _facts(tmp_path, store)

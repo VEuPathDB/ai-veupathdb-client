@@ -64,7 +64,15 @@ def _input(step_id: int | None) -> str:
     return "" if step_id is None else str(step_id)
 
 
-def read_parameters(step: StepRecord) -> dict[str, str]:
+def _returned(step: StepRecord, snapshot: Snapshot) -> dict[str, str]:
+    returned: dict[str, str] = {}
+    for name, sent in step.parameters.items():
+        read = snapshot.facts.parameter_value(step.search, name, sent)
+        returned[name] = sent if read is None else read
+    return returned
+
+
+def read_parameters(step: StepRecord, snapshot: Snapshot) -> dict[str, str]:
     inputs: dict[str, str] = {}
     match step.form:
         case CombineStep():
@@ -77,7 +85,7 @@ def read_parameters(step: StepRecord) -> dict[str, str]:
             inputs[GENE_RESULT] = _input(step.primary)
         case _:
             pass
-    return {**step.parameters, **inputs}
+    return {**_returned(step, snapshot), **inputs}
 
 
 def definition(step: StepRecord, snapshot: Snapshot) -> Definition | Miss:
@@ -117,7 +125,7 @@ def step_json(
     if isinstance(filters, Miss):
         return filters
     name = step.custom_name if step.custom_name is not None else step.search
-    parameters: JSONObject = dict(read_parameters(step))
+    parameters: JSONObject = dict(read_parameters(step, snapshot))
     body = template.json_object()
     body.pop(_DESCRIPTION, None)
     body.update(

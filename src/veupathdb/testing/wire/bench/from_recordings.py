@@ -31,6 +31,8 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     OrthologParameters,
     Pagination,
     PairRow,
+    ReadStep,
+    ReadStrategy,
     ReportAnswer,
     ReportRequest,
     SearchDefinition,
@@ -42,6 +44,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     TabularRequest,
     TaxonParameters,
     UniverseRow,
+    is_step_input,
     search_node,
     threshold_node,
 )
@@ -67,6 +70,8 @@ _SEARCH_TABULAR = Shape(
     template="/record-types/{rt}/searches/{s}/reports/attributesTabular",
 )
 _DEFINITION = "/record-types/{rt}/searches/{s}"
+_STEP_READ = Shape(method="GET", template="/users/{u}/steps/{id}")
+_STRATEGY_READ = Shape(method="GET", template="/users/{u}/strategies/{id}")
 _TREE_WRITES = (
     Shape(method="POST", template="/users/{u}/strategies"),
     Shape(method="PATCH", template="/users/{u}/strategies/{id}"),
@@ -235,6 +240,16 @@ class _Steps:
                     self._settle(tree)
             case _:
                 pass
+
+    def read_back(self, facts: FactStore, step: ReadStep) -> None:
+        spec = self._specs.get(step.id)
+        if spec is None or spec.search != step.search_name:
+            return
+        read = step.search_config.parameters
+        for name, sent in spec.parameters.items():
+            if is_step_input(name) or name not in read:
+                continue
+            facts.put_parameter_value(spec.search, name, sent, read[name])
 
     def _edit(self, step: int, body: bytes) -> None:
         spec = self._specs.get(step)
@@ -461,6 +476,19 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
     return True
 
 
+def _read_back(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> None:
+    match seen.shape:
+        case shape if shape == _STEP_READ:
+            read = [ReadStep.model_validate_json(_response(store, seen.exchange))]
+        case shape if shape == _STRATEGY_READ:
+            body = _response(store, seen.exchange)
+            read = list(ReadStrategy.model_validate_json(body).steps.values())
+        case _:
+            read = []
+    for step in read:
+        steps.read_back(facts, step)
+
+
 def facts_from_wire(store: WireStore, site_host: str, out: Path) -> None:
     definitions = search_definitions(store, site_host)
     with FactStore.open(out) as facts:
@@ -469,6 +497,7 @@ def facts_from_wire(store: WireStore, site_host: str, out: Path) -> None:
             steps = _Steps(store, seen, definitions)
             for one in seen:
                 steps.see(one)
+                _read_back(store, facts, steps, one)
                 if _stored(store, facts, steps, one):
                     facts.put_keyed(one.exchange.key(), _sha(one.exchange))
                     facts.commit()

@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS keyed (
     exchange_key TEXT PRIMARY KEY,
     sha TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS parameter_values (
+    search TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sent TEXT NOT NULL,
+    read TEXT NOT NULL,
+    PRIMARY KEY (search, name, sent)
+);
 CREATE TABLE IF NOT EXISTS aliases (
     alias TEXT PRIMARY KEY,
     gene TEXT NOT NULL
@@ -79,6 +86,7 @@ _DUMPS: dict[str, str] = {
     "leaves": "SELECT * FROM leaves",
     "ortholog_cuts": "SELECT * FROM ortholog_cuts",
     "ortholog_reads": "SELECT * FROM ortholog_reads",
+    "parameter_values": "SELECT * FROM parameter_values",
     "records": "SELECT * FROM records",
     "relations": "SELECT * FROM relations",
     "universes": "SELECT * FROM universes",
@@ -505,5 +513,22 @@ class FactStore:
     def alias(self, alias: str) -> str | None:
         row = self._db.execute(
             "SELECT gene FROM aliases WHERE alias = ?", (alias,)
+        ).fetchone()
+        return None if row is None else str(row[0])
+
+    def put_parameter_value(self, search: str, name: str, sent: str, read: str) -> None:
+        held = self.parameter_value(search, name, sent)
+        if held is not None:
+            _agree(f"parameter {name} of {search} sent as {sent}", "reads", held, read)
+            return
+        self._db.execute(
+            "INSERT INTO parameter_values (search, name, sent, read) VALUES (?, ?, ?, ?)",
+            (search, name, sent, read),
+        )
+
+    def parameter_value(self, search: str, name: str, sent: str) -> str | None:
+        row = self._db.execute(
+            "SELECT read FROM parameter_values WHERE search = ? AND name = ? AND sent = ?",
+            (search, name, sent),
         ).fetchone()
         return None if row is None else str(row[0])

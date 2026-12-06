@@ -14,6 +14,7 @@ from veupathdb.testing.wire.bench.answer.model import AnswerRequest
 from veupathdb.testing.wire.bench.answer.route import family_of
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot
+from veupathdb.testing.wire.bench.wdk_bodies import is_step_input
 from veupathdb.testing.wire.idmap import DATASETS, IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import STEPS, STRATEGIES, Cassette, Exchange
@@ -46,7 +47,7 @@ _STEP_KEYS = frozenset({"id", "stepId", "rootStepId"})
 _STRATEGY_KEY = "strategyId"
 _STEPS_KEY = "steps"
 _PARAMETERS_KEY = "parameters"
-_STEP_INPUTS = ("bq_left_op_", "bq_right_op_", "gene_result")
+
 _REASONS = 8
 
 
@@ -140,7 +141,7 @@ def _minted(ids: IdMap, kind: str, value: JSONValue) -> JSONValue:
 
 
 def _parameter(ids: IdMap, name: str, value: JSONValue) -> JSONValue:
-    kind = STEPS if name.startswith(_STEP_INPUTS) else DATASETS
+    kind = STEPS if is_step_input(name) else DATASETS
     return _minted(ids, kind, value)
 
 
