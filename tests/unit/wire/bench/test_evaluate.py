@@ -533,10 +533,16 @@ def _ids(*ids: str) -> IdListNode:
     return IdListNode(ids=ids)
 
 
+def _read_aliases(store: FactStore) -> None:
+    store.put_site_organisms([_TOXO])
+    store.put_alias_read(_TOXO)
+
+
 def test_a_current_gene_id_gives_every_transcript_of_its_gene(
     store: FactStore,
 ) -> None:
     at = _universe(store)
+    _read_aliases(store)
 
     answer = evaluate(_ids("g2", "G1"), store)
 
@@ -549,6 +555,7 @@ def test_a_current_gene_id_gives_every_transcript_of_its_gene(
 
 def test_a_transcript_id_gives_that_transcript_only(store: FactStore) -> None:
     at = _universe(store)
+    _read_aliases(store)
 
     answer = evaluate(_ids("G1.2", "g4.1"), store)
 
@@ -563,6 +570,7 @@ def test_an_alias_gives_every_transcript_of_each_gene_it_names(
     store: FactStore,
 ) -> None:
     at = _universe(store)
+    _read_aliases(store)
     store.put_alias("OLD1", "G1")
     store.put_alias("SHARED", "G2")
     store.put_alias("SHARED", "G4")
@@ -581,6 +589,7 @@ def test_an_alias_gives_every_transcript_of_each_gene_it_names(
 
 def test_an_input_that_reaches_two_new_genes_has_no_order(store: FactStore) -> None:
     _universe(store)
+    _read_aliases(store)
     store.put_alias("SHARED", "G2")
     store.put_alias("SHARED", "G4")
 
@@ -590,26 +599,33 @@ def test_an_input_that_reaches_two_new_genes_has_no_order(store: FactStore) -> N
     assert (answer.counts, answer.order) == (Counts(total=2, display=2), None)
 
 
-def test_an_unknown_id_is_missing_until_every_alias_table_is_read(
+def test_an_id_list_is_missing_until_every_alias_table_is_read(
     store: FactStore,
 ) -> None:
-    at = _universe(store)
-    store.put_site_organisms([_TOXO])
-
-    before = evaluate(_ids("G2", "NOPE", "G2 "), store)
+    _universe(store)
+    store.put_site_organisms([_TOXO, _NEOSPORA])
     store.put_alias_read(_TOXO)
-    after = evaluate(_ids("G2", "NOPE", "G2 "), store)
 
-    assert before == Missing(what="id NOPE is neither a current id nor a read alias")
-    assert after == Answer(
-        bits=FrozenBitMap([at["G2.1"]]),
-        counts=Counts(total=1, display=1),
-        order=[at["G2.1"]],
-    )
+    answer = evaluate(_ids("G2"), store)
+
+    assert answer == Missing(what="the alias tables of the site are not all read")
+
+
+def test_an_id_in_neither_records_nor_aliases_is_missing(store: FactStore) -> None:
+    _universe(store)
+    _read_aliases(store)
+
+    for unknown in ("NOPE", "G2 "):
+        answer = evaluate(_ids("G2", unknown), store)
+
+        assert answer == Missing(
+            what=f"id {unknown} is neither a current id nor an alias"
+        )
 
 
 def test_a_gene_outside_a_read_universe_is_missing(store: FactStore) -> None:
     _universe(store)
+    _read_aliases(store)
 
     answer = evaluate(_ids("H1"), store)
 
@@ -618,6 +634,7 @@ def test_a_gene_outside_a_read_universe_is_missing(store: FactStore) -> None:
 
 def test_an_id_list_inside_a_combine_is_its_set(store: FactStore) -> None:
     at = _universe(store)
+    _read_aliases(store)
 
     answer = evaluate(
         CombineNode(op="UNION", left=_ids("G2"), right=_ids("G4.1")), store

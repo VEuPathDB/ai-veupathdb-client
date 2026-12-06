@@ -245,7 +245,7 @@ class UniverseRow(_TabularRecord):
             attributes={
                 name: value
                 for name, value in values.items()
-                if name not in UniverseRow.model_fields
+                if name not in _TabularRecord.model_fields
             },
         )
 

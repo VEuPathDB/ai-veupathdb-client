@@ -98,7 +98,10 @@ def test_a_universe_read_places_every_transcript_and_its_columns(
         assert facts.attribute(0, "tm_count") == "2"
         assert facts.attribute(1, "tm_count") is None
         assert facts.attribute(2, "exon_count") is None
-        assert facts.attribute(0, "organism") == Missing(what="attribute organism of 0")
+        assert facts.attribute(0, "organism") == PF
+        assert facts.attribute(0, "source_id") == Missing(
+            what="attribute source_id of 0"
+        )
         assert facts.transcripts_in(PV) == Missing(what=f"record universe of {PV}")
         assert facts.keyed(read.key()) == read.response
 

@@ -184,7 +184,19 @@ def _universe(exchange: Exchange) -> bytes:
     sent = _Searched.model_validate_json(exchange.request_bytes()).searchConfig
     (organism,) = _Organisms.model_validate(sent.parameters).organism
     rows = [
-        [gene, transcript, "PlasmoDB", organism, tm, exons, gene_exons, "1200"]
+        [
+            {
+                "gene_source_id": gene,
+                "source_id": transcript,
+                "project_id": "PlasmoDB",
+                "organism": organism,
+                "tm_count": tm,
+                "exon_count": exons,
+                "gene_exon_count": gene_exons,
+                "transcript_length": "1200",
+            }.get(name, "N/A")
+            for name in UNIVERSE_ATTRIBUTES
+        ]
         for (gene, transcript), tm, exons, gene_exons in UNIVERSES[organism]
     ]
     return _tabular(UNIVERSE_ATTRIBUTES, rows)

@@ -694,6 +694,8 @@ def test_a_size_carries_its_slowest_leafs_latency(
 
 
 def _locus_universe(snapshot: Snapshot) -> dict[str, int]:
+    snapshot.facts.put_site_organisms([PF3D7])
+    snapshot.facts.put_alias_read(PF3D7)
     return _universe(
         snapshot,
         [

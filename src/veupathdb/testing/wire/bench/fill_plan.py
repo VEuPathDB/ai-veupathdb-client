@@ -47,6 +47,19 @@ UNIVERSE_ATTRIBUTES = (
     "exon_count",
     "gene_exon_count",
     "transcript_length",
+    "gene_name",
+    "gene_product",
+    "gene_type",
+    "gene_location_text",
+    "gene_previous_ids",
+    "organism_full",
+    "gene_transcript_count",
+    "is_pseudo",
+    "annotated_go_function",
+    "predicted_go_function",
+    "signalp_41_probability",
+    "signalp_50_probability",
+    "signalp_60_probability",
 )
 ALIAS_TABLE = "Alias"
 PAIR_ATTRIBUTES = ("gene_source_id", "source_id", "project_id", "orthologs")

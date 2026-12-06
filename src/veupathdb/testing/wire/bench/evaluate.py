@@ -162,8 +162,8 @@ def _gene_transcripts(gene: str, facts: FactStore) -> list[int] | Missing:
 def _element(element: str, facts: FactStore) -> list[int] | Missing:
     genes = sorted(facts.index.genes_named(element) | set(facts.alias_genes(element)))
     reached = facts.index.transcripts_named(element)
-    if not genes and not reached and not facts.every_alias_table_read():
-        return Missing(what=f"id {element} is neither a current id nor a read alias")
+    if not genes and not reached:
+        return Missing(what=f"id {element} is neither a current id nor an alias")
     for gene in genes:
         held = _gene_transcripts(gene, facts)
         if isinstance(held, Missing):
@@ -173,6 +173,8 @@ def _element(element: str, facts: FactStore) -> list[int] | Missing:
 
 
 def _listed(node: IdListNode, facts: FactStore) -> _Listed | Missing:
+    if not facts.every_alias_table_read():
+        return Missing(what="the alias tables of the site are not all read")
     seen: set[int] = set()
     order: list[int] | None = []
     for element in node.ids:
