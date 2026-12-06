@@ -229,17 +229,16 @@ class AnswerAddon:
             return json_response(200, self.key.jwks())
         token = request_token(flow_request)
         claims = token_claims(token) if token else None
-        if claims is None or claims.is_guest:
+        if claims is None or (claims.is_guest and claims.bench_case is None):
             return self._without_case(request)
         return self._claimed(request, claims)
 
     def _claimed(self, request: AnswerRequest, claims: TokenClaims) -> http.Response:
+        refusal = claims.refusal()
+        if refusal is not None:
+            return self._caseless_miss(request, None, None, refusal)
         if claims.bench_case is None:
             return self._caseless_miss(request, None, None, "no case claim")
-        if claims.e2e_cassette is not None:
-            return self._caseless_miss(
-                request, None, None, "a case claim beside a cassette claim"
-            )
         case = self._cases.get(claims.bench_case)
         if case is None:
             return self._caseless_miss(

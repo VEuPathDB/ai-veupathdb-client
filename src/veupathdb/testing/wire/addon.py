@@ -451,6 +451,9 @@ class WireAddon:
             return json_response(200, self.key.jwks())
         token = request_token(request)
         claims = token_claims(token) if token else None
+        if claims is not None and claims.refusal() is not None:
+            self._refuse(flow, STACK, "claims", self._stack_misses)
+            return flow.response or json_response(418, {})
         if claims is not None and not claims.is_guest:
             if claims.e2e_cassette is None:
                 self._refuse(flow, STACK, "no-cassette", self._stack_misses)

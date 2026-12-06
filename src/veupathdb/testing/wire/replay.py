@@ -13,7 +13,7 @@ from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.key import canonical_body, exchange_key
 from veupathdb.testing.wire.models import Cassette, Exchange
 
-MissReason = Literal["unrecorded", "used-up", "host", "no-cassette"]
+MissReason = Literal["unrecorded", "used-up", "host", "no-cassette", "claims"]
 
 
 class Miss(BaseModel):

@@ -23,6 +23,15 @@ class TokenClaims(BaseModel):
     e2e_cassette: str | None = None
     bench_case: str | None = None
 
+    def refusal(self) -> str | None:
+        if self.bench_case is None:
+            return None
+        if self.e2e_cassette is not None:
+            return "a case claim beside a cassette claim"
+        if self.is_guest:
+            return "a case claim on a guest token"
+        return None
+
 
 def _jwk(key: ec.EllipticCurvePrivateKey | ec.EllipticCurvePublicKey) -> JSONObject:
     jwk = cast("JSONObject", json.loads(ECAlgorithm.to_jwk(key)))

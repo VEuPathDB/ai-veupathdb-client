@@ -16,6 +16,7 @@ from tests.unit.wire._flows import (
     registered,
 )
 
+from veupathdb.json_types import JSONObject
 from veupathdb.testing import HERMETIC_GUEST_TOKEN
 from veupathdb.testing.wire import (
     ACCOUNT_EMAIL,
@@ -27,6 +28,7 @@ from veupathdb.testing.wire import (
     WireStore,
 )
 from veupathdb.testing.wire.addon import WireAddon, cassette_email
+from veupathdb.testing.wire.signing import TokenClaims
 from veupathdb.wdk import validate_oauth_token
 
 CASSETTE = "feature@plasmodb/a.spec.ts/one-1"
@@ -555,3 +557,40 @@ def test_a_rewound_test_forgets_the_trees_its_last_run_sent(store: WireStore) ->
     read = _send(addon, "GET", f"{STEPS}/21")
 
     assert answered_json(read) == {"placed": False}
+
+
+def test_a_token_with_a_case_beside_its_cassette_is_refused(store: WireStore) -> None:
+    _recorded(store, CASSETTE, (_exchange(0, "GET", f"{STEPS}/7"), b'{"id": 7}'))
+    addon = _replay(store)
+    claims: JSONObject = {
+        "sub": "e2e",
+        "is_guest": False,
+        "exp": 4102444800,
+        "e2e_cassette": CASSETTE,
+        "bench_case": "case-1",
+    }
+    made = flow(
+        "GET",
+        f"https://{PLASMO}{STEPS}/7",
+        b"",
+        {"cookie": f"Authorization={addon.key.sign(claims)}"},
+    )
+    addon.request(made)
+
+    missed = answered_json(made)
+    assert isinstance(missed, dict)
+    assert (answer(made).status_code, missed["reason"]) == (418, "claims")
+
+
+def test_the_claims_name_why_a_case_token_is_refused() -> None:
+    def refusal(**claims: object) -> str | None:
+        return TokenClaims.model_validate(claims).refusal()
+
+    assert refusal(is_guest=False, bench_case="c") is None
+    assert refusal(is_guest=False, e2e_cassette="t") is None
+    assert refusal(is_guest=True) is None
+    assert refusal(is_guest=False, bench_case="c", e2e_cassette="t") == (
+        "a case claim beside a cassette claim"
+    )
+    assert refusal(is_guest=True, bench_case="c") == "a case claim on a guest token"
+    assert refusal(bench_case="c") == "a case claim on a guest token"

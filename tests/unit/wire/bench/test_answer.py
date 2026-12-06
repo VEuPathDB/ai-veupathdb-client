@@ -466,3 +466,17 @@ def test_serve_replay_still_needs_a_wire(tmp_path: Path) -> None:
                 f"--confdir={tmp_path / 'ca'}",
             ]
         )
+
+
+def test_a_guest_token_with_a_case_claim_is_refused(addon: AnswerAddon) -> None:
+    _begun(addon, CASE)
+    claims: JSONObject = {"sub": "bench", "exp": 4102444800, CASE_CLAIM: CASE}
+    headers = {"cookie": f"Authorization={addon.key.sign(claims)}"}
+
+    missed = _miss(_send(addon, "GET", CATALOG, headers))
+
+    assert isinstance(missed, dict)
+    assert (missed["case"], missed["reason"]) == (
+        None,
+        "a case claim on a guest token",
+    )
