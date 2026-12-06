@@ -23,6 +23,7 @@ _PARAMETERS = "parameters"
 _DUPLICATED = "duplicated-step-tree"
 _CURRENT = "current"
 _WINDOW = 6
+_SUCCESS = range(200, 300)
 
 
 class UnmappedIdError(ValueError):
@@ -47,6 +48,33 @@ class _Minted(BaseModel):
             if value is not None:
                 return value
         return None
+
+
+class _SentTree(BaseModel):
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True)
+
+    stepId: str | None = None
+    primaryInput: _SentTree | None = None
+    secondaryInput: _SentTree | None = None
+
+    def steps(self) -> list[str]:
+        inputs = [self.primaryInput, self.secondaryInput]
+        below = [step for tree in inputs if tree is not None for step in tree.steps()]
+        return [self.stepId, *below] if self.stepId is not None else below
+
+
+class _SentStrategy(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    stepTree: _SentTree | None = None
+
+
+def _sent_steps(body: bytes) -> list[str]:
+    try:
+        tree = _SentStrategy.model_validate_json(body).stepTree
+    except ValidationError:
+        return []
+    return tree.steps() if tree is not None else []
 
 
 def _parsed(body: bytes) -> _Minted | None:
@@ -135,11 +163,10 @@ class IdMap:
         before, after = recorded.minted(), answered.minted()
         if before is not None and after is not None:
             self._mint(kind, before, after, exchange.host, "/".join(parts))
-        sent = _parsed(exchange.request_bytes())
-        if kind == _STRATEGIES and sent is not None:
+        if kind == _STRATEGIES and after is not None and exchange.status in _SUCCESS:
             self._held.update(
                 (_STEPS, self._map.get((_STEPS, step), step))
-                for step in _step_ids(sent.stepTree)
+                for step in _sent_steps(exchange.request_bytes())
             )
 
     def _mint(self, kind: str, before: str, after: str, host: str, at: str) -> None:

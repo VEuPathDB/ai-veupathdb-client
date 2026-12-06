@@ -154,3 +154,29 @@ def test_a_step_a_strategy_holds_is_swept_with_the_strategy() -> None:
         ("qa.plasmodb.org", f"{USERS}/steps/902")
     ]
     assert len(ids.sweep_paths()) == 3
+
+
+def _strategy(tree: object, status: int = 200) -> Exchange:
+    return _create(f"{USERS}/strategies").model_copy(
+        update={"body": json.dumps({"stepTree": tree}), "status": status}
+    )
+
+
+def test_a_refused_strategy_holds_no_step() -> None:
+    ids = IdMap(user_id=42)
+    ids.learn(_create(f"{USERS}/steps"), b'{"id": 1}', b'{"id": 900}')
+    refused = _strategy({"stepId": 1}, status=422)
+    ids.learn(refused, b'{"id": 1}', b'{"status": "invalid", "errors": {}}')
+
+    assert ids.sweep_paths_outside_strategies() == [
+        ("qa.plasmodb.org", f"{USERS}/steps/900")
+    ]
+
+
+@pytest.mark.parametrize("step", [None, {"nested": 1}])
+def test_a_strategy_body_with_an_odd_step_id_is_learned_safely(step: object) -> None:
+    ids = IdMap(user_id=42)
+    ids.learn(_create(f"{USERS}/steps"), b'{"id": 1}', b'{"id": 900}')
+    ids.learn(_strategy({"stepId": step}), b'{"id": 1}', b'{"id": 300}')
+
+    assert ids.live() == [("steps", "900"), ("strategies", "300")]

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -11,12 +11,21 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from veupathdb.json_types import JSONObject, JSONValue
+from veupathdb.testing.wire.bench.plan import (
+    DEFINITIONS,
+    HOST,
+    ORTHOLOGS,
+    PLAN_PREFIX,
+    SETUP,
+    PlanInputs,
+    write_inputs,
+)
+from veupathdb.testing.wire.bench.search_catalog import SearchCatalog
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import Cassette, CassetteHeader, Exchange, Method
 from veupathdb.testing.wire.store import WireStore
+from veupathdb.wdk.search_load import SearchRequest, runs_an_expensive_search
 
-HOST = "qa.plasmodb.org"
-SERVICE = "/plasmo.qa/service"
 ORGANISMS: tuple[str, ...] = (
     "Plasmodium falciparum 3D7",
     "Plasmodium vivax P01",
@@ -24,22 +33,11 @@ ORGANISMS: tuple[str, ...] = (
     "Plasmodium knowlesi strain H",
 )
 OPERATORS = ("UNION", "INTERSECT", "MINUS", "RMINUS", "LONLY", "RONLY")
-CLASSES: tuple[str, ...] = (
-    "setup",
-    "universe",
-    "pairs",
-    "leaves",
-    "thresholds",
-    "trees",
-)
-SETUP = "bench/setup/0-orthologs"
-ORTHOLOGS = "GenesByOrthologs"
 TAXON = "GenesByTaxon"
 LEAVES = 50
 THRESHOLDS = 50
 TREES = 50
 TRANSFORM_TREES = 15
-SESSION_REQUESTS = 4
 UNIVERSE_ATTRIBUTES = (
     "gene_source_id",
     "source_id",
@@ -51,10 +49,8 @@ UNIVERSE_ATTRIBUTES = (
 )
 PAIR_ATTRIBUTES = ("gene_source_id", "source_id", "project_id", "orthologs")
 
-_PLAN = "plan.json"
 _TM = "GenesByTransmembraneDomains"
 _EXONS = "GenesByExonCount"
-_DEFINITIONS = (TAXON, _TM, _EXONS)
 _RECORD_CLASS = "TranscriptRecordClasses_TranscriptRecordClass"
 _BOOLEAN = f"boolean_question_{_RECORD_CLASS}"
 _SEARCHES = "/record-types/transcript/searches"
@@ -129,32 +125,6 @@ type PlannedNode = PlannedLeaf | PlannedBoolean | PlannedOrthologs
 
 PlannedBoolean.model_rebuild()
 PlannedOrthologs.model_rebuild()
-
-
-class PlanInputs(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    seed: int
-    host: str = HOST
-    service: str = SERVICE
-    organisms: list[str]
-
-    def base_url(self) -> str:
-        return f"https://{self.host}{self.service}"
-
-
-class PlanTotals(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    classes: dict[str, int]
-    sites: dict[str, int]
-    total: int
-    sha256: str
-
-    def line(self) -> str:
-        classes = " ".join(f"{name}={count}" for name, count in self.classes.items())
-        sites = " ".join(f"{host}={count}" for host, count in self.sites.items())
-        return f"{classes}; {sites}; total={self.total}; sha256={self.sha256}"
 
 
 class _SentConfig(BaseModel):
@@ -447,9 +417,10 @@ def _setup(store: WireStore, inputs: PlanInputs) -> None:
     first.add("GET", f"{_SEARCHES}/{ORTHOLOGS}", query=_EXPANDED)
     first.write(SETUP)
     rest = _Template(store, inputs)
-    for search in _DEFINITIONS:
-        rest.add("GET", f"{_SEARCHES}/{search}", query=_EXPANDED)
-    rest.write("bench/setup/1-definitions")
+    for search in sorted(inputs.searches):
+        if search != ORTHOLOGS:
+            rest.add("GET", f"{_SEARCHES}/{search}", query=_EXPANDED)
+    rest.write(DEFINITIONS)
 
 
 def _universes(store: WireStore, inputs: PlanInputs) -> None:
@@ -484,7 +455,7 @@ def _pairs(store: WireStore, inputs: PlanInputs) -> None:
         leaf = template.step(TAXON, _taxon(source).parameters)
         root = template.step(ORTHOLOGS, _orthologs(target, syntenic))
         tree: JSONObject = {"stepId": root, "primaryInput": {"stepId": leaf}}
-        template.strategy(f"bench pair {name}", tree)
+        template.strategy(f"{PLAN_PREFIX}pair {name}", tree)
         path = f"{template.user}/steps/{root}/reports/attributesTabular"
         template.add("POST", path, config)
         template.add("DELETE", f"{template.user}/strategies/1")
@@ -506,7 +477,7 @@ def _trees(
     for at, tree in enumerate(trees):
         template = _Template(store, inputs)
         root = _emit(template, tree)
-        template.strategy(f"bench tree {at:03d}", root)
+        template.strategy(f"{PLAN_PREFIX}tree {at:03d}", root)
         report = f"{template.user}/steps/{root['stepId']}/reports/standard"
         template.add("POST", report, {"reportConfig": dict(_IDS)})
         page: JSONObject = {
@@ -521,68 +492,50 @@ def _trees(
         template.write(f"bench/trees/{at:03d}")
 
 
+def _completed(catalog: SearchCatalog, leaves: Sequence[LeafSpec]) -> list[LeafSpec]:
+    return [
+        LeafSpec(
+            search=leaf.search,
+            parameters=catalog.completed(leaf.search, leaf.parameters),
+        )
+        for leaf in leaves
+    ]
+
+
+def _screened(host: str, searches: set[str]) -> None:
+    request = SearchRequest(
+        site_id=host, kind="report", search_names=frozenset(searches)
+    )
+    if runs_an_expensive_search(request):
+        message = f"the plan holds an expensive search among {sorted(searches)}"
+        raise ValueError(message)
+
+
 def pilot_plan(
     out: Path,
     seed: int,
     recorded: Sequence[LeafSpec],
+    catalog: SearchCatalog,
     organisms: Sequence[str] = ORGANISMS,
 ) -> WireStore:
     store = WireStore(out)
-    inputs = PlanInputs(seed=seed, organisms=list(organisms))
-    write_inputs(store, inputs)
     draws = Draws(seed)
-    leaves = pilot_leaves(draws, sorted(recorded, key=LeafSpec.key), organisms)
+    known = _completed(catalog, sorted(recorded, key=LeafSpec.key))
+    leaves = _completed(catalog, pilot_leaves(draws, known, organisms))
+    thresholds = _completed(catalog, threshold_samples(draws, organisms))
+    catalog.completed(ORTHOLOGS, _orthologs(organisms[0], "no"))
+    searches = {leaf.search for leaf in [*leaves, *thresholds]} | {ORTHOLOGS}
+    _screened(HOST, searches | {_BOOLEAN})
+    inputs = PlanInputs(
+        seed=seed,
+        organisms=list(organisms),
+        searches={search: catalog.parameters[search] for search in sorted(searches)},
+    )
+    write_inputs(store, inputs)
     _setup(store, inputs)
     _universes(store, inputs)
     _pairs(store, inputs)
     _searches(store, inputs, "leaves", leaves)
-    _searches(store, inputs, "thresholds", threshold_samples(draws, organisms))
+    _searches(store, inputs, "thresholds", thresholds)
     _trees(store, inputs, draws, pilot_trees(draws, leaves, organisms))
     return store
-
-
-def write_inputs(store: WireStore, inputs: PlanInputs) -> None:
-    store.root.mkdir(parents=True, exist_ok=True)
-    (store.root / _PLAN).write_text(inputs.model_dump_json(indent=2) + "\n")
-
-
-def read_inputs(store: WireStore) -> PlanInputs:
-    return PlanInputs.model_validate_json((store.root / _PLAN).read_text())
-
-
-def plan_class(cassette: str) -> str:
-    return cassette.split("/")[1]
-
-
-def plan_cassettes(store: WireStore) -> list[Cassette]:
-    ids = sorted(store.cassette_ids(), key=lambda c: (CLASSES.index(plan_class(c)), c))
-    return [c for c in (store.read_cassette(i) for i in ids) if c is not None]
-
-
-def _canonical(store: WireStore, cassettes: list[Cassette]) -> Iterator[JSONValue]:
-    for cassette in cassettes:
-        yield cassette.header.cassette
-        for e in cassette.exchanges:
-            response = store.read_body(e.response).decode() if e.response else None
-            yield [e.host, e.method, e.path, [list(q) for q in e.query], e.body]
-            yield [e.credential, e.status, response]
-
-
-def dry_run(store: WireStore) -> PlanTotals:
-    inputs = read_inputs(store)
-    cassettes = plan_cassettes(store)
-    classes = dict.fromkeys(CLASSES, 0)
-    classes["setup"] = SESSION_REQUESTS
-    sites = {inputs.host: SESSION_REQUESTS}
-    for cassette in cassettes:
-        classes[plan_class(cassette.header.cassette)] += len(cassette.exchanges)
-        for exchange in cassette.exchanges:
-            sites[exchange.host] = sites.get(exchange.host, 0) + 1
-    content = [inputs.model_dump(mode="json"), *_canonical(store, cassettes)]
-    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
-    return PlanTotals(
-        classes=classes,
-        sites=sites,
-        total=sum(classes.values()),
-        sha256=hashlib.sha256(canonical.encode()).hexdigest(),
-    )

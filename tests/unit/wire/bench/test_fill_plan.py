@@ -3,6 +3,13 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, ConfigDict, TypeAdapter
+from tests.unit.wire.bench._plans import (
+    CATALOG,
+    PF,
+    RECORDED,
+    plan_cassettes,
+    write_catalog,
+)
 from tests.unit.wire.bench._wire import (
     PLASMO,
     SERVICE,
@@ -21,30 +28,26 @@ from veupathdb.testing.wire.bench.fill_plan import (
     LEAVES,
     OPERATORS,
     ORGANISMS,
-    SETUP,
     LeafSpec,
-    dry_run,
     pilot_plan,
-    plan_cassettes,
     recorded_leaves,
 )
+from veupathdb.testing.wire.bench.plan import (
+    PLAN_PREFIX,
+    SETUP,
+    dry_run,
+    load_plan,
+)
+from veupathdb.testing.wire.bench.search_catalog import read_catalog
 from veupathdb.testing.wire.idmap import IdMap
+from veupathdb.testing.wire.models import Cassette
 
-PF = '["Plasmodium falciparum 3D7"]'
-RECORDED = [
-    LeafSpec(search=SIGNALP, parameters=SIGNALP_VALUES),
-    LeafSpec(search=TM, parameters=TM_VALUES),
-    LeafSpec(
-        search="GenesByExportPrediction",
-        parameters={"min_exportpred_score": "1.5", "organism": PF},
-    ),
-]
 BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
 _OBJECT: TypeAdapter[JSONObject] = TypeAdapter(JSONObject)
 
 
 def _plan(root: Path, seed: int = 1) -> WireStore:
-    return pilot_plan(root, seed, RECORDED, ORGANISMS)
+    return pilot_plan(root, seed, RECORDED, CATALOG, ORGANISMS)
 
 
 class _Config(BaseModel):
@@ -108,7 +111,7 @@ def test_every_template_cassette_passes_the_id_check(tmp_path: Path) -> None:
 def test_the_totals_match_the_budget_table(tmp_path: Path, seed: int) -> None:
     totals = dry_run(_plan(tmp_path, seed))
 
-    assert totals.classes["setup"] == 8
+    assert totals.classes["setup"] == 5 + 1 + 5
     assert totals.classes["universe"] == 4
     assert totals.classes["pairs"] == 160
     assert totals.classes["leaves"] == 50
@@ -340,6 +343,7 @@ def test_the_plan_command_writes_and_dry_runs_a_plan(
             {},
         )
     recorder.cassette()
+    write_catalog(wire.root / "catalogs" / "plasmodb.json.gz", CATALOG)
     plan = tmp_path / "plan"
 
     main(["bench-plan", f"--out={plan}", "--seed=4", f"--wire={wire.root}"])
@@ -350,3 +354,101 @@ def test_the_plan_command_writes_and_dry_runs_a_plan(
     totals = dry_run(WireStore(plan))
     assert written == checked == f"{totals.line()}\n"
     assert totals.sha256 == dry_run(_plan(tmp_path / "same", 4)).sha256
+
+
+def test_every_strategy_carries_the_plan_prefix(tmp_path: Path) -> None:
+    names = [
+        sent["name"]
+        for cassette in _bodies(_plan(tmp_path), "bench/")
+        for sent in cassette
+        if "stepTree" in sent
+    ]
+
+    assert len(names) == 32 + 50
+    assert all(str(name).startswith(PLAN_PREFIX) for name in names)
+
+
+def test_the_setup_reads_the_definition_of_every_planned_search(
+    tmp_path: Path,
+) -> None:
+    store = _plan(tmp_path)
+    plan = load_plan(store)
+    read = [e.path.split("/")[-1] for e in plan.cassettes[1].exchanges]
+
+    assert read == sorted(set(plan.inputs.searches) - {"GenesByOrthologs"})
+    assert plan.inputs.searches[TM] == ["organism", "min_tm", "max_tm"]
+    assert set(read) == {
+        "GenesByExonCount",
+        "GenesByExportPrediction",
+        "GenesByTaxon",
+        SIGNALP,
+        TM,
+    }
+
+
+def test_a_leaf_takes_every_parameter_the_catalog_names(tmp_path: Path) -> None:
+    short = LeafSpec(search=TM, parameters={"organism": PF, "min_tm": "1"})
+    extra = LeafSpec(search=TM, parameters={**TM_VALUES, "other": "1"})
+    filled = CATALOG.model_copy(update={"defaults": {TM: {"max_tm": "99"}}})
+
+    with pytest.raises(ValueError, match="no default"):
+        pilot_plan(tmp_path / "a", 1, [*RECORDED, short], CATALOG)
+    with pytest.raises(ValueError, match="takes no parameter"):
+        pilot_plan(tmp_path / "b", 1, [*RECORDED, extra], CATALOG)
+    keys = _leaf_keys(pilot_plan(tmp_path / "c", 1, [*RECORDED, short], filled))
+    completed = {"organism": PF, "min_tm": "1", "max_tm": "99"}
+    assert json.dumps([TM, completed]) in keys
+
+
+def test_a_plan_with_an_expensive_search_is_refused(tmp_path: Path) -> None:
+    snps = LeafSpec(search="GenesByNgsSnps", parameters={"organism": PF})
+
+    with pytest.raises(ValueError, match="expensive"):
+        pilot_plan(tmp_path, 1, [*RECORDED, snps], CATALOG)
+
+
+def test_the_sha_covers_order_and_encoding(tmp_path: Path) -> None:
+    plan = load_plan(_plan(tmp_path))
+    tree = plan.cassettes[-1]
+    first, second, *rest = tree.exchanges
+    swapped = tree.model_copy(
+        update={
+            "exchanges": [
+                first.model_copy(update={"seq": second.seq}),
+                second.model_copy(update={"seq": first.seq}),
+                *rest,
+            ]
+        }
+    )
+    encoded = tree.model_copy(
+        update={"exchanges": [first.model_copy(update={"epoch": 7}), second, *rest]}
+    )
+
+    def sha(changed: Cassette) -> str:
+        cassettes = [*plan.cassettes[:-1], changed]
+        return plan.model_copy(update={"cassettes": cassettes}).totals().sha256
+
+    assert sha(tree) == plan.totals().sha256
+    assert sha(swapped) != plan.totals().sha256
+    assert sha(encoded) != plan.totals().sha256
+
+
+def test_the_sweep_reserve_covers_the_largest_cassette(tmp_path: Path) -> None:
+    plan = load_plan(_plan(tmp_path))
+    creates = max(
+        sum(
+            e.method == "POST" and e.path.endswith(("/steps", "/strategies"))
+            for e in c.exchanges
+        )
+        for c in plan.cassettes
+    )
+
+    assert plan.sweep_reserve() == creates + 2
+    assert creates >= 8
+
+
+def test_the_catalog_file_gives_each_search_its_parameters(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.json.gz"
+    write_catalog(path, CATALOG)
+
+    assert read_catalog(path).parameters == CATALOG.parameters

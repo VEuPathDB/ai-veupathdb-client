@@ -24,15 +24,14 @@ from veupathdb.testing.wire.bench.fill import (
     fill,
 )
 from veupathdb.testing.wire.bench.fill_plan import (
-    HOST,
     ORGANISMS,
-    dry_run,
     pilot_plan,
-    read_inputs,
     recorded_leaves,
 )
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
+from veupathdb.testing.wire.bench.search_catalog import read_catalog
 from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
@@ -42,6 +41,7 @@ from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk.site_router import load_sites_config
 
 _TIMEOUT_SECONDS = 300.0
+_CATALOG = Path("catalogs") / "plasmodb.json.gz"
 _COUNTER = Path.home() / ".cache" / "veupathdb-wire" / "fill-budget.json"
 
 
@@ -75,6 +75,7 @@ def _parser() -> argparse.ArgumentParser:
     planned.add_argument("--dry-run", type=Path)
     planning.add_argument("--seed", type=int)
     planning.add_argument("--wire", type=Path)
+    planning.add_argument("--catalog", type=Path)
     planning.add_argument("--organism", action="append", default=None)
     filling = commands.add_parser("bench-fill")
     filling.add_argument("--plan", type=Path, required=True)
@@ -91,7 +92,8 @@ def _plan(args: argparse.Namespace) -> None:
             raise SystemExit(message)
         organisms = args.organism or list(ORGANISMS)
         recorded = recorded_leaves(WireStore(args.wire), HOST, organisms[0])
-        store = pilot_plan(args.out, args.seed, recorded, organisms)
+        catalog = read_catalog(args.catalog or args.wire / _CATALOG)
+        store = pilot_plan(args.out, args.seed, recorded, catalog, organisms)
     else:
         store = WireStore(args.dry_run)
     sys.stdout.write(f"{dry_run(store).line()}\n")
@@ -110,9 +112,10 @@ def _reproduce(wire: Path, site: str) -> int:
 
 
 async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
-    plan = WireStore(args.plan)
-    inputs = read_inputs(plan)
-    budget = Budget(args.counter, SystemClock(), Limits())
+    plan = load_plan(WireStore(args.plan))
+    inputs = plan.inputs
+    limits = Limits(reserve=plan.sweep_reserve())
+    budget = Budget(args.counter, SystemClock(), limits)
     transport = BudgetTransport(budget, httpx.AsyncHTTPTransport())
     async with httpx.AsyncClient(
         timeout=_TIMEOUT_SECONDS, headers=user_agent_header(), transport=transport
@@ -126,14 +129,17 @@ async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
         except FillRefusedError as error:
             raise SystemExit(str(error)) from error
     sys.stdout.write(
-        f"filled {result.cassettes} cassettes; {budget.count()} requests today\n"
+        f"filled {result.cassettes} cassettes; "
+        f"{budget.count()} requests in the last 24 hours\n"
     )
+    left = ", ".join(result.remaining)
     for line in [
         *result.errors,
         *([f"stopped: {result.stopped}"] if result.stopped else []),
+        *([f"plan strategies left on the account: {left}"] if left else []),
     ]:
         sys.stdout.write(f"{line}\n")
-    return 1 if result.errors or result.stopped else 0
+    return 1 if result.errors or result.stopped or result.remaining else 0
 
 
 async def _refresh(args: argparse.Namespace, email: str, password: str) -> int:
