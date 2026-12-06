@@ -21,7 +21,7 @@ otel = ["opentelemetry-api>=1.44.0"]
 # modules, so what they import is an extra and never a dependency group.
 devtools = ["jsonschema>=4.26.0", "referencing>=0.37.0"]
 # The e2e replay proxy `veupathdb.testing.wire` runs in, and the key it signs with.
-wire = ["mitmproxy>=12.3.1", "cryptography>=50.0.1"]
+wire = ["mitmproxy>=12.3.1", "cryptography>=50.0.1", "pyroaring>=1.2.0"]
 
 [build-system]
 requires = ["hatchling"]

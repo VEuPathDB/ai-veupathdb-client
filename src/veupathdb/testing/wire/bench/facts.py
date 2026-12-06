@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pyroaring import BitMap
+
+from veupathdb.testing.wire.bench.records import Counts, RecordId, RecordIndex
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS records (
+    idx INTEGER PRIMARY KEY,
+    gene TEXT NOT NULL,
+    transcript TEXT NOT NULL UNIQUE,
+    project TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attributes (
+    record INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    value TEXT,
+    PRIMARY KEY (record, name)
+);
+CREATE TABLE IF NOT EXISTS leaves (
+    key TEXT PRIMARY KEY,
+    search TEXT NOT NULL,
+    parameters TEXT NOT NULL,
+    status INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    display INTEGER NOT NULL,
+    bits BLOB,
+    record_order TEXT,
+    ms REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS relations (
+    source INTEGER NOT NULL,
+    target INTEGER NOT NULL,
+    syntenic INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+);
+CREATE TABLE IF NOT EXISTS keyed (
+    exchange_key TEXT PRIMARY KEY,
+    sha TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS aliases (
+    alias TEXT PRIMARY KEY,
+    gene TEXT NOT NULL
+);
+"""
+
+_NO_TARGET = -1
+_PARAMETERS = TypeAdapter(dict[str, str])
+_ORDER = TypeAdapter(list[int])
+
+
+class Missing(BaseModel, frozen=True):
+    what: str
+
+
+class Relation(BaseModel, frozen=True):
+    target: int
+    syntenic: bool
+
+
+class Leaf(BaseModel):
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    search: str
+    parameters: dict[str, str]
+    status: int
+    counts: Counts
+    bits: BitMap | None
+    order: list[int] | None
+    ms: float
+
+
+class _LeafRow(BaseModel, frozen=True):
+    search: str
+    parameters: str
+    status: int
+    total: int
+    display: int
+    bits: bytes | None
+    record_order: str | None
+    ms: float
+
+    def leaf(self) -> Leaf:
+        return Leaf(
+            search=self.search,
+            parameters=_PARAMETERS.validate_json(self.parameters),
+            status=self.status,
+            counts=Counts(total=self.total, display=self.display),
+            bits=None if self.bits is None else BitMap.deserialize(self.bits),
+            order=None
+            if self.record_order is None
+            else _ORDER.validate_json(self.record_order),
+            ms=self.ms,
+        )
+
+
+class FactStore:
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+        rows = db.execute(
+            "SELECT gene, transcript, project FROM records ORDER BY idx"
+        ).fetchall()
+        self.index = RecordIndex(
+            (RecordId.model_validate(dict(row)) for row in rows),
+            self._put_record,
+        )
+
+    @classmethod
+    def open(cls, path: Path) -> FactStore:
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        db.executescript(_SCHEMA)
+        return cls(db)
+
+    def close(self) -> None:
+        self._db.commit()
+        self._db.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def _put_record(self, i: int, record: RecordId) -> None:
+        self._db.execute(
+            "INSERT INTO records (idx, gene, transcript, project) VALUES (?, ?, ?, ?)",
+            (i, record.gene, record.transcript, record.project),
+        )
+
+    def put_leaf(self, key: str, leaf: Leaf) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO leaves (key, search, parameters, status, total,"
+            " display, bits, record_order, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                key,
+                leaf.search,
+                _PARAMETERS.dump_json(leaf.parameters).decode(),
+                leaf.status,
+                leaf.counts.total,
+                leaf.counts.display,
+                None if leaf.bits is None else leaf.bits.serialize(),
+                None if leaf.order is None else _ORDER.dump_json(leaf.order).decode(),
+                leaf.ms,
+            ),
+        )
+
+    def leaf(self, key: str) -> Leaf | None:
+        row = self._db.execute(
+            "SELECT search, parameters, status, total, display, bits, record_order,"
+            " ms FROM leaves WHERE key = ?",
+            (key,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _LeafRow.model_validate(dict(row)).leaf()
+
+    def put_attribute(self, i: int, name: str, value: str | None) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO attributes (record, name, value) VALUES (?, ?, ?)",
+            (i, name, value),
+        )
+
+    def attribute(self, i: int, name: str) -> str | Missing | None:
+        row = self._db.execute(
+            "SELECT value FROM attributes WHERE record = ? AND name = ?", (i, name)
+        ).fetchone()
+        if row is None:
+            return Missing(what=f"attribute {name} of {i}")
+        value: str | None = row[0]
+        return value
+
+    def put_relation_read(self, source: int) -> None:
+        self._db.execute(
+            "INSERT OR IGNORE INTO relations (source, target, syntenic)"
+            " VALUES (?, ?, 0)",
+            (source, _NO_TARGET),
+        )
+
+    def put_relation(self, source: int, target: int, *, syntenic: bool) -> None:
+        self.put_relation_read(source)
+        self._db.execute(
+            "INSERT OR REPLACE INTO relations (source, target, syntenic)"
+            " VALUES (?, ?, ?)",
+            (source, target, syntenic),
+        )
+
+    def relation(self, source: int) -> list[Relation] | None:
+        rows = self._db.execute(
+            "SELECT target, syntenic FROM relations WHERE source = ? ORDER BY target",
+            (source,),
+        ).fetchall()
+        if not rows:
+            return None
+        return [
+            Relation(target=target, syntenic=bool(syntenic))
+            for target, syntenic in rows
+            if target != _NO_TARGET
+        ]
+
+    def put_keyed(self, exchange_key: str, sha: str) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO keyed (exchange_key, sha) VALUES (?, ?)",
+            (exchange_key, sha),
+        )
+
+    def keyed(self, exchange_key: str) -> str | None:
+        row = self._db.execute(
+            "SELECT sha FROM keyed WHERE exchange_key = ?", (exchange_key,)
+        ).fetchone()
+        return None if row is None else str(row[0])
+
+    def put_alias(self, alias: str, gene: str) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO aliases (alias, gene) VALUES (?, ?)", (alias, gene)
+        )
+
+    def alias(self, alias: str) -> str | None:
+        row = self._db.execute(
+            "SELECT gene FROM aliases WHERE alias = ?", (alias,)
+        ).fetchone()
+        return None if row is None else str(row[0])

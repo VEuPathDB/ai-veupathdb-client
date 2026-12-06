@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+
+from pydantic import BaseModel
+from pyroaring import BitMap
+
+
+class RecordId(BaseModel, frozen=True):
+    gene: str
+    transcript: str
+    project: str
+
+
+class Counts(BaseModel, frozen=True):
+    total: int
+    display: int
+
+
+class RecordIndex:
+    def __init__(
+        self,
+        records: Iterable[RecordId] = (),
+        on_add: Callable[[int, RecordId], None] | None = None,
+    ) -> None:
+        self._records: list[RecordId] = []
+        self._by_transcript: dict[str, int] = {}
+        for record in records:
+            self._append(record)
+        self._on_add = on_add
+
+    def _append(self, record: RecordId) -> int:
+        i = len(self._records)
+        self._records.append(record)
+        self._by_transcript[record.transcript] = i
+        return i
+
+    def add(self, record: RecordId) -> int:
+        known = self._by_transcript.get(record.transcript)
+        if known is not None:
+            if self._records[known] != record:
+                message = f"transcript {record.transcript} is already indexed"
+                raise ValueError(message)
+            return known
+        i = self._append(record)
+        if self._on_add is not None:
+            self._on_add(i, record)
+        return i
+
+    def index_of(self, transcript: str) -> int | None:
+        return self._by_transcript.get(transcript)
+
+    def record(self, i: int) -> RecordId:
+        return self._records[i]
+
+    def genes(self, bits: BitMap) -> frozenset[str]:
+        return frozenset(self._records[i].gene for i in bits)
+
+    def counts(self, bits: BitMap) -> Counts:
+        return Counts(total=len(bits), display=len(self.genes(bits)))
