@@ -129,3 +129,28 @@ def test_live_ids_are_what_was_minted_and_not_deleted() -> None:
         ("qa.plasmodb.org", f"{USERS}/datasets/777"),
         ("qa.plasmodb.org", f"{USERS}/strategies/300"),
     ]
+
+
+def test_a_step_a_strategy_holds_is_swept_with_the_strategy() -> None:
+    ids = IdMap(user_id=42)
+    ids.learn(_create(f"{USERS}/steps"), b'{"id": 1}', b'{"id": 900}')
+    ids.learn(_create(f"{USERS}/steps"), b'{"id": 2}', b'{"id": 901}')
+    ids.learn(_create(f"{USERS}/steps"), b'{"id": 3}', b'{"id": 902}')
+    strategy = _create(f"{USERS}/strategies").model_copy(
+        update={
+            "body": json.dumps(
+                {"stepTree": {"stepId": 2, "primaryInput": {"stepId": 1}}}
+            )
+        }
+    )
+    ids.learn(strategy, b'{"id": 1}', b'{"id": 300}')
+
+    assert ids.sweep_paths_outside_strategies() == [
+        ("qa.plasmodb.org", f"{USERS}/steps/902"),
+        ("qa.plasmodb.org", f"{USERS}/strategies/300"),
+    ]
+    ids.forget(f"{USERS}/strategies/300")
+    assert ids.sweep_paths_outside_strategies() == [
+        ("qa.plasmodb.org", f"{USERS}/steps/902")
+    ]
+    assert len(ids.sweep_paths()) == 3

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -199,13 +200,23 @@ class _Refreshed(BaseModel):
     error: str = ""
 
 
-class _Run:
+Leftovers = Callable[[IdMap], list[tuple[str, str]]]
+
+
+class CassetteRun:
     def __init__(
-        self, store: WireStore, session: WdkSession, identity: Identity
+        self,
+        store: WireStore,
+        session: WdkSession,
+        identity: Identity,
+        out: WireStore | None = None,
+        leftovers: Leftovers = IdMap.sweep_paths,
     ) -> None:
         self.store = store
         self.session = session
         self.identity = identity
+        self.out = out or store
+        self.leftovers = leftovers
 
     def _real(self, text: str) -> str:
         text = _FAKE.sub(str(self.identity.user_id), text)
@@ -271,7 +282,7 @@ class _Run:
 
     async def _sweep(self, ids: IdMap) -> list[str]:
         failures = []
-        for host, leftover in ids.sweep_paths():
+        for host, leftover in self.leftovers(ids):
             try:
                 await self.session.sweep(host, leftover)
             except (UnsafeRequestError, httpx.HTTPError) as error:
@@ -286,7 +297,7 @@ class _Run:
     ) -> _Refreshed:
         name = cassette.header.cassette
         redactor = Redactor(self.identity, self.session.secrets)
-        guarded = WireStore(self.store.root, guard=redactor)
+        guarded = WireStore(self.out.root, guard=redactor)
         redacted = [
             (label, old_status, new_status, old, redactor.body(new))
             for label, old_status, new_status, old, new in compared
@@ -341,7 +352,7 @@ async def refresh(
     before = store.read_manifest()
     identity = await session.sign_in(email, password, login_host)
     await session.read_builds()
-    run = _Run(store, session, identity)
+    run = CassetteRun(store, session, identity)
     stack = store.read_cassette(STACK)
     results = [await run.one(stack)] if stack else []
     gate = asyncio.Semaphore(parallel)

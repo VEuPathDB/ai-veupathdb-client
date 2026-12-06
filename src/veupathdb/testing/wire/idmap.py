@@ -114,6 +114,7 @@ class IdMap:
         self._map: dict[Minted, str] = {}
         self._minted: list[tuple[str, str, str, str]] = []
         self._deleted: set[Minted] = set()
+        self._held: set[Minted] = set()
 
     def learn(self, exchange: Exchange, old: bytes, new: bytes) -> None:
         if exchange.method != "POST" or not exchange.is_write():
@@ -134,6 +135,12 @@ class IdMap:
         before, after = recorded.minted(), answered.minted()
         if before is not None and after is not None:
             self._mint(kind, before, after, exchange.host, "/".join(parts))
+        sent = _parsed(exchange.request_bytes())
+        if kind == _STRATEGIES and sent is not None:
+            self._held.update(
+                (_STEPS, self._map.get((_STEPS, step), step))
+                for step in _step_ids(sent.stepTree)
+            )
 
     def _mint(self, kind: str, before: str, after: str, host: str, at: str) -> None:
         self._map[kind, before] = after
@@ -255,4 +262,11 @@ class IdMap:
             (host, f"{at}/{after}")
             for kind, after, host, at in self._minted
             if (kind, after) not in self._deleted
+        ]
+
+    def sweep_paths_outside_strategies(self) -> list[tuple[str, str]]:
+        return [
+            (host, f"{at}/{after}")
+            for kind, after, host, at in self._minted
+            if (kind, after) not in self._deleted | self._held
         ]

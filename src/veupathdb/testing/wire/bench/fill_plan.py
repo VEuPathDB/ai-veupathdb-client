@@ -17,7 +17,7 @@ from veupathdb.testing.wire.store import WireStore
 
 HOST = "qa.plasmodb.org"
 SERVICE = "/plasmo.qa/service"
-ORGANISMS = (
+ORGANISMS: tuple[str, ...] = (
     "Plasmodium falciparum 3D7",
     "Plasmodium vivax P01",
     "Plasmodium berghei ANKA",
@@ -529,8 +529,7 @@ def pilot_plan(
 ) -> WireStore:
     store = WireStore(out)
     inputs = PlanInputs(seed=seed, organisms=list(organisms))
-    out.mkdir(parents=True, exist_ok=True)
-    (out / _PLAN).write_text(inputs.model_dump_json(indent=2) + "\n")
+    write_inputs(store, inputs)
     draws = Draws(seed)
     leaves = pilot_leaves(draws, sorted(recorded, key=LeafSpec.key), organisms)
     _setup(store, inputs)
@@ -540,6 +539,11 @@ def pilot_plan(
     _searches(store, inputs, "thresholds", threshold_samples(draws, organisms))
     _trees(store, inputs, draws, pilot_trees(draws, leaves, organisms))
     return store
+
+
+def write_inputs(store: WireStore, inputs: PlanInputs) -> None:
+    store.root.mkdir(parents=True, exist_ok=True)
+    (store.root / _PLAN).write_text(inputs.model_dump_json(indent=2) + "\n")
 
 
 def read_inputs(store: WireStore) -> PlanInputs:
