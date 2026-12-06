@@ -150,6 +150,10 @@ def _site_seen(store: WireStore, site_host: str) -> list[_Seen]:
     return [one for cassette in store.cassettes() for one in _seen(cassette, site_host)]
 
 
+def record_types(store: WireStore, site_host: str) -> dict[str, str]:
+    return _record_types(_site_seen(store, site_host))
+
+
 def search_definitions(store: WireStore, site_host: str) -> SearchDefinitions:
     seen = _site_seen(store, site_host)
     return SearchDefinitions(

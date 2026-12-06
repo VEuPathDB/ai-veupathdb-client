@@ -13,3 +13,7 @@ def answer(
     request: AnswerRequest, case: CaseState, snapshot: Snapshot
 ) -> Answered | Miss:
     return Miss(reason="the computed family answers nothing yet")
+
+
+def estimated_size(step_id: int, case: CaseState, snapshot: Snapshot) -> int | Miss:
+    return Miss(reason="the computed family sizes no step yet")

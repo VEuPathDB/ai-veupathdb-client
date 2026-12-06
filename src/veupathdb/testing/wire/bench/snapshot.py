@@ -10,17 +10,21 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from veupathdb.testing.wire.bench.facts import FactStore
-from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.from_recordings import facts_from_wire, record_types
 from veupathdb.testing.wire.bench.inventory import class_of
 from veupathdb.testing.wire.models import Cassette, CassetteHeader, Exchange
 from veupathdb.testing.wire.store import WireStore
 
 FACTS = "facts.sqlite"
 KEYED = "keyed"
+STATE = "state"
+RECORD_TYPES = "record-types.json"
 MANIFEST = "manifest.json"
+
+_RECORD_TYPES = TypeAdapter(dict[str, str])
 
 
 class SnapshotRefusedError(ValueError):
@@ -98,6 +102,30 @@ def keyed_store(snap: Path) -> KeyedAnswers:
     return KeyedAnswers(WireStore(snap / KEYED))
 
 
+class StateRecordings:
+    def __init__(self, store: WireStore) -> None:
+        self._store = store
+        cassette = store.read_cassette(STATE)
+        self._exchanges = [] if cassette is None else cassette.exchanges
+        self._held = {
+            exchange.response
+            for exchange in self._exchanges
+            if exchange.response is not None
+        }
+
+    def __iter__(self) -> Iterator[Exchange]:
+        return iter(self._exchanges)
+
+    def body(self, exchange: Exchange) -> bytes | None:
+        if exchange.response is None or exchange.response not in self._held:
+            return None
+        return self._store.read_body(exchange.response)
+
+
+def state_store(snap: Path) -> StateRecordings:
+    return StateRecordings(WireStore(snap / STATE))
+
+
 class Snapshot:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -105,6 +133,10 @@ class Snapshot:
             (root / MANIFEST).read_text()
         )
         self.keyed = keyed_store(root)
+        self.state = state_store(root)
+        self.record_types = _RECORD_TYPES.validate_json(
+            (root / RECORD_TYPES).read_bytes()
+        )
         self.facts = FactStore.open(root / FACTS)
 
     def close(self) -> None:
@@ -181,7 +213,7 @@ def _keyed(stores: Sequence[WireStore], host: str) -> tuple[list[_Held], int]:
     return [merged[key] for key in sorted(merged)], superseded
 
 
-def _write_keyed(held: list[_Held], root: Path) -> WireStore:
+def _write_held(held: list[_Held], root: Path, name: str) -> WireStore:
     target = WireStore(root)
     exchanges: list[Exchange] = []
     for seq, one in enumerate(held):
@@ -194,11 +226,40 @@ def _write_keyed(held: list[_Held], root: Path) -> WireStore:
     if newest is not None:
         target.write_cassette(
             Cassette(
-                header=CassetteHeader(cassette=KEYED, recorded_at=newest),
+                header=CassetteHeader(cassette=name, recorded_at=newest),
                 exchanges=exchanges,
             )
         )
     return target
+
+
+def _state(stores: Sequence[WireStore], host: str) -> list[_Held]:
+    return [
+        _Held(exchange=exchange, header=cassette.header, store_root=store.root)
+        for store in stores
+        for cassette in sorted(
+            store.cassettes(),
+            key=lambda cassette: (
+                cassette.header.recorded_at,
+                cassette.header.cassette,
+            ),
+        )
+        for exchange in cassette.exchanges
+        if exchange.host == host and class_of(exchange.method, exchange.path) == "state"
+    ]
+
+
+def _record_types(stores: Sequence[WireStore], host: str) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    for store in stores:
+        for search, record_type in record_types(store, host).items():
+            held = merged.setdefault(search, record_type)
+            if held != record_type:
+                message = (
+                    f"search {search} is under record types {held} and {record_type}"
+                )
+                raise SnapshotRefusedError(message)
+    return dict(sorted(merged.items()))
 
 
 def _sealed(
@@ -227,7 +288,10 @@ def _sealed(
 
 def _build(stores: Sequence[WireStore], host: str, root: Path) -> SnapshotManifest:
     held, superseded = _keyed(stores, host)
-    keyed = _write_keyed(held, root / KEYED)
+    keyed = _write_held(held, root / KEYED, KEYED)
+    state = _write_held(_state(stores, host), root / STATE, STATE)
+    searches = _RECORD_TYPES.dump_json(_record_types(stores, host))
+    (root / RECORD_TYPES).write_bytes(searches)
     for store in stores:
         facts_from_wire(store, host, root / FACTS)
     with FactStore.open(root / FACTS) as facts:
@@ -240,7 +304,12 @@ def _build(stores: Sequence[WireStore], host: str, root: Path) -> SnapshotManife
         ],
         len(held),
         superseded,
-        {"facts": facts_sha, "keyedStore": store_sha(keyed)},
+        {
+            "facts": facts_sha,
+            "keyedStore": store_sha(keyed),
+            "stateStore": store_sha(state),
+            "recordTypes": hashlib.sha256(searches).hexdigest(),
+        },
     )
     (root / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n")
     return manifest

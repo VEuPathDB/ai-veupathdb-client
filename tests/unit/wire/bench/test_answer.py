@@ -284,7 +284,7 @@ def test_a_request_without_a_token_reads_only_keyed_answers(
     }
 
 
-def test_the_state_and_computed_families_miss_until_served(
+def test_a_state_write_it_cannot_judge_and_computed_miss(
     addon: AnswerAddon,
 ) -> None:
     _begun(addon, CASE, OTHER)
@@ -300,7 +300,7 @@ def test_the_state_and_computed_families_miss_until_served(
     assert isinstance(computed_miss, dict)
     assert (state_miss["family"], state_miss["reason"]) == (
         "state",
-        "the state family answers nothing yet",
+        "a body the state family cannot judge: Field required",
     )
     assert (computed_miss["family"], computed_miss["reason"]) == (
         "computed",
@@ -331,7 +331,7 @@ def test_a_seed_the_state_family_cannot_apply_halts_the_case(
             "path": f"{USER}/strategies",
             "shape": "GET /users/{u}/strategies",
             "family": "state",
-            "reason": "the state family applies no seed yet",
+            "reason": "no recorded strategy list",
         },
     }
     made = _send(addon, "GET", CATALOG, _token(addon, CASE))

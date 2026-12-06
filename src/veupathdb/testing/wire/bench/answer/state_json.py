@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+from types import MappingProxyType
+from typing import Literal
+
+from veupathdb.json_types import JSONObject, JSONValue
+from veupathdb.testing.wire.bench.answer import computed
+from veupathdb.testing.wire.bench.answer.model import (
+    CaseState,
+    CombineStep,
+    Miss,
+    OrthologStep,
+    StepRecord,
+    StrategyRecord,
+)
+from veupathdb.testing.wire.bench.answer.recorded import Definition, recorded
+from veupathdb.testing.wire.bench.snapshot import Snapshot
+from veupathdb.testing.wire.key import FAKE_USER_ID
+
+TRANSCRIPT = "transcript"
+LEFT = "bq_left_op_"
+RIGHT = "bq_right_op_"
+GENE_RESULT = "gene_result"
+STEP_READ = "/users/{u}/steps/{id}"
+STRATEGY_READ = "/users/{u}/strategies/{id}"
+STRATEGY_LIST = "/users/{u}/strategies"
+_ESTIMATED_SIZE = "estimatedSize"
+_DESCRIPTION = "description"
+_MATCHED = "matched_transcript_filter_array"
+_GENE_BOOLEAN = "gene_boolean_filter_array"
+_GENE_BOOLEAN_VALUES = MappingProxyType(
+    {"INTERSECT": ["YY"], "UNION": ["YY", "YN", "NY"], "MINUS": ["YN"]}
+)
+
+
+def _filter(name: str, values: list[str]) -> JSONValue:
+    held: list[JSONValue] = list(values)
+    return {"name": name, "disabled": False, "value": {"values": held}}
+
+
+def default_filters(step: StepRecord) -> list[JSONValue] | Miss:
+    if step.record_type != TRANSCRIPT:
+        return Miss(reason=f"default filters of record type {step.record_type}")
+    match step.form:
+        case CombineStep(op=op):
+            values = _GENE_BOOLEAN_VALUES.get(op)
+            if values is None:
+                return Miss(reason=f"default filter of a {op} combine")
+            return [_filter(_GENE_BOOLEAN, values)]
+        case _:
+            return [_filter(_MATCHED, ["Y"])]
+
+
+def _input(step_id: int | None) -> str:
+    return "" if step_id is None else str(step_id)
+
+
+def read_parameters(step: StepRecord) -> dict[str, str]:
+    inputs: dict[str, str] = {}
+    match step.form:
+        case CombineStep():
+            for name in step.parameters:
+                if name.startswith(LEFT):
+                    inputs[name] = _input(step.primary)
+                if name.startswith(RIGHT):
+                    inputs[name] = _input(step.secondary)
+        case OrthologStep():
+            inputs[GENE_RESULT] = _input(step.primary)
+        case _:
+            pass
+    return {**step.parameters, **inputs}
+
+
+def definition(step: StepRecord, snapshot: Snapshot) -> Definition | Miss:
+    held = recorded(snapshot).definitions.get(step.search)
+    if held is None or held.display_name is None or held.short_display_name is None:
+        return Miss(reason=f"definition of search {step.search}")
+    return held
+
+
+def _sized(
+    body: JSONObject, step: StepRecord, case: CaseState, snapshot: Snapshot
+) -> Miss | None:
+    body.pop(_ESTIMATED_SIZE, None)
+    if not step.sized:
+        return None
+    size = computed.estimated_size(step.id, case, snapshot)
+    if isinstance(size, Miss):
+        return size
+    if size >= 0:
+        body[_ESTIMATED_SIZE] = size
+    return None
+
+
+def step_json(
+    step: StepRecord,
+    case: CaseState,
+    snapshot: Snapshot,
+    level: Literal["RUNNABLE", "SEMANTIC"],
+) -> JSONObject | Miss:
+    template = recorded(snapshot).template("GET", STEP_READ, 200)
+    if template is None:
+        return Miss(reason="no recorded step read")
+    held = definition(step, snapshot)
+    if isinstance(held, Miss):
+        return held
+    filters = default_filters(step)
+    if isinstance(filters, Miss):
+        return filters
+    name = step.custom_name if step.custom_name is not None else step.search
+    parameters: JSONObject = dict(read_parameters(step))
+    body = template.json_object()
+    body.pop(_DESCRIPTION, None)
+    body.update(
+        {
+            "id": step.id,
+            "ownerId": FAKE_USER_ID,
+            "searchName": step.search,
+            "recordClassName": step.record_type,
+            "customName": name,
+            "baseCustomName": name,
+            "displayName": held.display_name,
+            "shortDisplayName": held.short_display_name,
+            "strategyId": step.strategy,
+            "validation": {"level": level, "isValid": True},
+            "searchConfig": {
+                "wdkWeight": 0,
+                "columnFilters": {},
+                "filters": filters,
+                "parameters": parameters,
+            },
+        }
+    )
+    if held.description is not None:
+        body[_DESCRIPTION] = held.description
+    missed = _sized(body, step, case, snapshot)
+    return body if missed is None else missed
+
+
+def members(root: int, case: CaseState) -> list[StepRecord]:
+    step = case.steps[root]
+    below = [step.primary, step.secondary]
+    return [
+        step,
+        *(m for child in below if child is not None for m in members(child, case)),
+    ]
+
+
+def tree_json(root: int, case: CaseState) -> JSONObject:
+    step = case.steps[root]
+    tree: JSONObject = {"stepId": root}
+    if step.primary is not None:
+        tree["primaryInput"] = tree_json(step.primary, case)
+    if step.secondary is not None:
+        tree["secondaryInput"] = tree_json(step.secondary, case)
+    return tree
+
+
+def _first(root: int, case: CaseState) -> StepRecord:
+    step = case.steps[root]
+    while step.primary is not None:
+        step = case.steps[step.primary]
+    return step
+
+
+def _summary(
+    strategy: StrategyRecord, case: CaseState, snapshot: Snapshot, body: JSONObject
+) -> JSONObject | Miss:
+    root = case.steps[strategy.root]
+    first = definition(_first(strategy.root, case), snapshot)
+    if isinstance(first, Miss):
+        return first
+    body.update(
+        {
+            "strategyId": strategy.id,
+            "name": strategy.name,
+            "description": strategy.description,
+            "isSaved": strategy.is_saved,
+            "isPublic": strategy.is_public,
+            "isDeleted": False,
+            "isValid": True,
+            "rootStepId": strategy.root,
+            "recordClassName": root.record_type,
+            "nameOfFirstStep": first.display_name,
+            "leafAndTransformStepCount": sum(
+                1
+                for step in members(strategy.root, case)
+                if step.form.kind != "combine"
+            ),
+        }
+    )
+    return body
+
+
+def strategy_json(
+    strategy: StrategyRecord, case: CaseState, snapshot: Snapshot
+) -> JSONObject | Miss:
+    template = recorded(snapshot).template("GET", STRATEGY_READ, 200)
+    if template is None:
+        return Miss(reason="no recorded strategy read")
+    for step in members(strategy.root, case):
+        case.steps[step.id] = step.model_copy(update={"sized": True})
+    body = _summary(strategy, case, snapshot, template.json_object())
+    if isinstance(body, Miss):
+        return body
+    steps: JSONObject = {}
+    for step in members(strategy.root, case):
+        held = step_json(step, case, snapshot, "SEMANTIC")
+        if isinstance(held, Miss):
+            return held
+        steps[str(step.id)] = held
+    body.update(
+        {
+            "steps": steps,
+            "stepTree": tree_json(strategy.root, case),
+            _ESTIMATED_SIZE: -1,
+        }
+    )
+    return body
+
+
+def list_json(case: CaseState, snapshot: Snapshot) -> list[JSONValue] | Miss:
+    template = recorded(snapshot).template("GET", STRATEGY_LIST, 200)
+    if template is None:
+        return Miss(reason="no recorded strategy list")
+    held = sorted(
+        (strategy for strategy in case.strategies.values() if not strategy.deleted),
+        key=lambda strategy: strategy.modified,
+        reverse=True,
+    )
+    items: list[JSONValue] = []
+    for strategy in held:
+        body = _summary(strategy, case, snapshot, template.first_item())
+        if isinstance(body, Miss):
+            return body
+        missed = _sized(body, case.steps[strategy.root], case, snapshot)
+        if missed is not None:
+            return missed
+        items.append(body)
+    return items
