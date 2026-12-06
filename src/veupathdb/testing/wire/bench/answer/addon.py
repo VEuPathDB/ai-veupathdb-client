@@ -320,7 +320,7 @@ class AnswerAddon:
             return Responded(json_response(200, self.key.jwks()))
         token = request_token(flow_request)
         claims = token_claims(token) if token else None
-        if claims is None or (claims.is_guest and claims.bench_case is None):
+        if claims is None or claims.unclaimed():
             return self._without_case(request)
         return self._claimed(request, claims)
 

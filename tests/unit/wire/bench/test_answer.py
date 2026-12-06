@@ -710,3 +710,37 @@ def test_the_eda_permissions_are_case_state(addon: AnswerAddon) -> None:
         )
         == "state"
     )
+
+
+def test_a_token_with_malformed_claims_halts_every_open_case(
+    addon: AnswerAddon,
+) -> None:
+    _control(addon, "POST", "begin", {"case": CASE})
+    bad = addon.key.sign(
+        {"sub": "b", "is_guest": "maybe", CASE_CLAIM: CASE, "exp": 4102444800}
+    )
+
+    made = _send(addon, "GET", CATALOG, {"cookie": f"Authorization={bad}"})
+    caseless = {
+        "case": None,
+        "method": "GET",
+        "host": PLASMO,
+        "path": CATALOG,
+        "shape": "GET /record-types/{rt}/searches",
+        "family": None,
+        "reason": "claims of the wrong type: is_guest",
+    }
+
+    assert _miss(made) == {"benchMiss": True, **caseless}
+    assert _end(addon, CASE) == {
+        "case": CASE,
+        "misses": [
+            {
+                **caseless,
+                "case": CASE,
+                "reason": "unattributed: claims of the wrong type: is_guest",
+            }
+        ],
+        "halted": 0,
+        "answered": {},
+    }

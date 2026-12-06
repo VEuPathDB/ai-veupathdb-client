@@ -31,6 +31,9 @@ class TokenClaims(BaseModel):
         claims._malformed = f"claims of the wrong type: {', '.join(names)}"
         return claims
 
+    def unclaimed(self) -> bool:
+        return self._malformed is None and self.is_guest and self.bench_case is None
+
     def refusal(self) -> str | None:
         if self._malformed is not None:
             return self._malformed
