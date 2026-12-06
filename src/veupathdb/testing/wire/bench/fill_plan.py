@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -21,6 +21,13 @@ from veupathdb.testing.wire.bench.plan import (
     write_inputs,
 )
 from veupathdb.testing.wire.bench.search_catalog import SearchCatalog
+from veupathdb.testing.wire.bench.tree import ThresholdColumn
+from veupathdb.testing.wire.bench.wdk_bodies import (
+    ALIAS_TABLE,
+    TRANSCRIPT_LENGTH,
+    PairRow,
+    UniverseRow,
+)
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import Cassette, CassetteHeader, Exchange, Method
 from veupathdb.testing.wire.store import WireStore
@@ -39,14 +46,9 @@ THRESHOLDS = 50
 TREES = 50
 TRANSFORM_TREES = 15
 UNIVERSE_ATTRIBUTES = (
-    "gene_source_id",
-    "source_id",
-    "project_id",
-    "organism",
-    "tm_count",
-    "exon_count",
-    "gene_exon_count",
-    "transcript_length",
+    *UniverseRow.model_fields,
+    *get_args(ThresholdColumn),
+    TRANSCRIPT_LENGTH,
     "gene_name",
     "gene_product",
     "gene_type",
@@ -61,8 +63,7 @@ UNIVERSE_ATTRIBUTES = (
     "signalp_50_probability",
     "signalp_60_probability",
 )
-ALIAS_TABLE = "Alias"
-PAIR_ATTRIBUTES = ("gene_source_id", "source_id", "project_id", "orthologs")
+PAIR_ATTRIBUTES = tuple(PairRow.model_fields)
 
 _TM = "GenesByTransmembraneDomains"
 _EXONS = "GenesByExonCount"

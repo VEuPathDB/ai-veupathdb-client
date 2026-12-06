@@ -322,7 +322,7 @@ def test_a_sorted_page_is_outside_and_the_pilot_is_not_clean(tmp_path: Path) -> 
 
     report = _report(tmp_path, (sorted_tree,))
 
-    assert (5, "page", "outside", "a page read under its own sorting") in _of(
+    assert (5, "page", "outside", "a report under its own sorting") in _of(
         report, _tree(0)
     )
     assert report.problems() == ["1 verdicts are outside"]

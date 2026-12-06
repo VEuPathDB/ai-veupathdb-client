@@ -120,8 +120,9 @@ def page_of(
     report: StepReport, answer: Answer, window: Pagination
 ) -> list[int] | Missing:
     request = report.request
-    if request.report_config.sorting:
-        return Missing(what="a page read under its own sorting")
+    unserved = request.unserved()
+    if unserved is not None:
+        return Missing(what=unserved)
     if request.representative_only():
         return Missing(what="representative transcript view of the answer")
     if answer.order is None:

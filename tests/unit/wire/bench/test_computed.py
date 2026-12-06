@@ -286,7 +286,7 @@ def test_a_step_page_over_a_boolean_is_in_primary_key_order(
     trees.held[7] = union
     body: JSONObject = {
         "reportConfig": {
-            "attributes": ["primary_key", "tm_count"],
+            "attributes": ["primary_key", "source_id"],
             "pagination": {"offset": 1, "numRecords": 2},
         }
     }
@@ -294,14 +294,17 @@ def test_a_step_page_over_a_boolean_is_in_primary_key_order(
     served = _served(computed.answer(_stepped(7, body), trees, snapshot))
 
     assert served["meta"] == _meta(
-        (4, 3, 4, 3, 2), ["primary_key", "tm_count"], {"offset": 1, "numRecords": 2}
+        (4, 3, 4, 3, 2), ["primary_key", "source_id"], {"offset": 1, "numRecords": 2}
     )
     assert served["records"] == [
         {
             "tables": {},
             "displayName": "PF3D7_0100100",
             "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
-            "attributes": {"primary_key": "PF3D7_0100100", "tm_count": None},
+            "attributes": {
+                "primary_key": "PF3D7_0100100",
+                "source_id": "PF3D7_0100100.2",
+            },
             "id": [
                 {"name": "gene_source_id", "value": "PF3D7_0100100"},
                 {"name": "source_id", "value": "PF3D7_0100100.2"},
@@ -313,7 +316,10 @@ def test_a_step_page_over_a_boolean_is_in_primary_key_order(
             "tables": {},
             "displayName": "PF3D7_0200100",
             "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
-            "attributes": {"primary_key": "PF3D7_0200100", "tm_count": "1"},
+            "attributes": {
+                "primary_key": "PF3D7_0200100",
+                "source_id": "PF3D7_0200100.1",
+            },
             "id": [
                 {"name": "gene_source_id", "value": "PF3D7_0200100"},
                 {"name": "source_id", "value": "PF3D7_0200100.1"},
@@ -366,21 +372,67 @@ def test_a_report_without_pagination_gives_every_record(
     ]
 
 
-def test_an_attribute_the_store_does_not_hold_is_a_miss(
-    snapshot: Snapshot, trees: Trees
+@pytest.mark.parametrize("name", ["gene_name", "tm_count", "organism"])
+def test_an_attribute_not_shown_equal_to_standard_reports_is_a_miss(
+    snapshot: Snapshot, trees: Trees, name: str
 ) -> None:
-    at, union = _two_leaves(snapshot)
+    _, union = _two_leaves(snapshot)
     trees.held[7] = union
     body: JSONObject = {
         "reportConfig": {
-            "attributes": ["gene_name"],
+            "attributes": ["primary_key", name],
             "pagination": {"offset": 0, "numRecords": 1},
         }
     }
 
     missed = computed.answer(_stepped(7, body), trees, snapshot)
 
-    assert missed == Miss(reason=f"attribute gene_name of {at['PF3D7_0100100.1']}")
+    assert missed == Miss(
+        reason=f"attribute {name} is not yet shown equal to standard reports"
+    )
+
+
+def test_an_admitted_attribute_is_served_from_the_store(
+    snapshot: Snapshot, trees: Trees, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(computed, "ADMITTED_ATTRIBUTES", frozenset({"tm_count"}))
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+    body: JSONObject = {
+        "reportConfig": {
+            "attributes": ["tm_count"],
+            "pagination": {"offset": 1, "numRecords": 2},
+        }
+    }
+
+    served = _served(computed.answer(_stepped(7, body), trees, snapshot))
+
+    assert served["records"] == [
+        {
+            "tables": {},
+            "displayName": "PF3D7_0100100",
+            "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
+            "attributes": {"tm_count": None},
+            "id": [
+                {"name": "gene_source_id", "value": "PF3D7_0100100"},
+                {"name": "source_id", "value": "PF3D7_0100100.2"},
+                {"name": "project_id", "value": "PlasmoDB"},
+            ],
+            "tableErrors": [],
+        },
+        {
+            "tables": {},
+            "displayName": "PF3D7_0200100",
+            "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
+            "attributes": {"tm_count": "1"},
+            "id": [
+                {"name": "gene_source_id", "value": "PF3D7_0200100"},
+                {"name": "source_id", "value": "PF3D7_0200100.1"},
+                {"name": "project_id", "value": "PlasmoDB"},
+            ],
+            "tableErrors": [],
+        },
+    ]
 
 
 def test_a_page_of_a_leaf_with_no_records_is_a_miss(snapshot: Snapshot) -> None:
@@ -421,7 +473,7 @@ def test_a_threshold_leaf_is_served_in_primary_key_order(snapshot: Snapshot) -> 
     body: JSONObject = {
         "searchConfig": {"parameters": dict(TM_VALUES)},
         "reportConfig": {
-            "attributes": ["tm_count"],
+            "attributes": ["primary_key"],
             "pagination": {"offset": 0, "numRecords": 10},
         },
     }
@@ -429,7 +481,7 @@ def test_a_threshold_leaf_is_served_in_primary_key_order(snapshot: Snapshot) -> 
     served = _served(computed.answer(_searched(TM, body), CASE, snapshot))
 
     assert served["meta"] == _meta(
-        (2, 2, 2, 2, 2), ["tm_count"], {"offset": 0, "numRecords": 10}
+        (2, 2, 2, 2, 2), ["primary_key"], {"offset": 0, "numRecords": 10}
     )
     assert _ids(served) == ["PF3D7_0300100.1", "PF3D7_1000100.1"]
 

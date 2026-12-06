@@ -27,6 +27,7 @@ from veupathdb.testing.wire.bench.records import RecordId
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import Node, column_value
 from veupathdb.testing.wire.bench.wdk_bodies import (
+    TRANSCRIPT_LENGTH,
     ReportConfig,
     ReportRequest,
     SearchReportRequest,
@@ -38,7 +39,7 @@ _SEARCH_REPORT = Shape(
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
 _TRANSCRIPT = "transcript"
 _TRANSCRIPT_CLASS = "TranscriptRecordClasses.TranscriptRecordClass"
-_LENGTH = "transcript_length"
+ADMITTED_ATTRIBUTES: frozenset[str] = frozenset()
 _EVERY_RECORD = -1
 _CONTENT_TYPE = "application/json"
 _SET_COOKIES = ("wdk_check_auth",)
@@ -97,24 +98,21 @@ class _Shown(BaseModel, frozen=True):
 
 
 def _representative(sent: ReportRequest) -> bool | Miss:
-    config = sent.report_config
-    if config.sorting:
-        return Miss(reason="a report under its own sorting")
-    if config.tables:
-        return Miss(reason=f"tables {config.tables}")
-    unread = sent.unread_views()
-    if unread:
-        return Miss(reason=f"view filter {unread[0].name} with value {unread[0].value}")
+    unserved = sent.unserved()
+    if unserved is not None:
+        return Miss(reason=unserved)
     return sent.representative_only()
 
 
 def _length(i: int, facts: FactStore) -> Decimal | Missing:
-    held = facts.attribute(i, _LENGTH)
+    held = facts.attribute(i, TRANSCRIPT_LENGTH)
     if isinstance(held, Missing):
         return held
     value = column_value(held)
     if value is None:
-        return Missing(what=f"{_LENGTH} of {facts.index.record(i).transcript}")
+        return Missing(
+            what=f"{TRANSCRIPT_LENGTH} of {facts.index.record(i).transcript}"
+        )
     return value
 
 
@@ -193,8 +191,12 @@ def _attribute(
             return record.transcript
         case "project_id":
             return record.project
-        case _:
+        case _ if name in ADMITTED_ATTRIBUTES:
             return facts.attribute(i, name)
+        case _:
+            return Missing(
+                what=f"attribute {name} is not yet shown equal to standard reports"
+            )
 
 
 def _record(i: int, names: list[str], facts: FactStore) -> _Record | Missing:

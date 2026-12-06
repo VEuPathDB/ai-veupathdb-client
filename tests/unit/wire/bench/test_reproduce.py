@@ -437,7 +437,7 @@ def test_a_sorted_page_is_outside(tmp_path: Path, store: WireStore) -> None:
     _paged_leaf(store, LEFT[1:3], sorted_page)
 
     assert _verdicts(tmp_path, store)[-1] == _verdict(
-        3, "page", "outside", "a page read under its own sorting"
+        3, "page", "outside", "a report under its own sorting"
     )
 
 
@@ -505,6 +505,40 @@ def _paged_leaf_after(store: WireStore, whole: object) -> None:
     _read(wire, 1, LEFT, 5, 4, whole)
     _read(wire, 1, LEFT[1:3], 5, 4, PAGE)
     wire.cassette()
+
+
+def test_a_page_with_tables_is_outside(tmp_path: Path, store: WireStore) -> None:
+    _paged_leaf(store, LEFT[1:3], {**PAGE, "tables": ["Alias"]})
+
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        3, "page", "outside", "tables ['Alias']"
+    )
+
+
+def test_a_page_under_another_view_filter_is_outside(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    _read(wire, 1, LEFT, 5, 4)
+    wire.add(
+        "POST",
+        f"{USER}/steps/1/reports/standard",
+        {
+            "reportConfig": PAGE,
+            "viewFilters": [{"name": "gene_boolean_filter_array", "value": {"x": 1}}],
+        },
+        report(LEFT[1:3], 5, 4),
+    )
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        3,
+        "page",
+        "outside",
+        "view filter gene_boolean_filter_array with value {'x': 1}",
+    )
 
 
 def test_a_representative_page_is_outside(tmp_path: Path, store: WireStore) -> None:

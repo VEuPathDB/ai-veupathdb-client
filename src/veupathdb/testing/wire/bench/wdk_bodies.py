@@ -150,6 +150,17 @@ class ReportRequest(_Wdk):
             if not view.disabled and (view.name != _REPRESENTATIVE or view.value)
         ]
 
+    def unserved(self) -> str | None:
+        config = self.report_config
+        if config.sorting:
+            return "a report under its own sorting"
+        if config.tables:
+            return f"tables {config.tables}"
+        unread = self.unread_views()
+        if unread:
+            return f"view filter {unread[0].name} with value {unread[0].value}"
+        return None
+
 
 class SearchReportRequest(ReportRequest):
     search_config: SentConfig
@@ -284,6 +295,7 @@ class SearchTableRequest(_Wdk):
 
 
 ALIAS_TABLE = "Alias"
+TRANSCRIPT_LENGTH = "transcript_length"
 _ALIAS_COLUMNS = ("Gene ID", "Name/ID/Alias")
 
 
