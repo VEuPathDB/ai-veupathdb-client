@@ -17,7 +17,7 @@ from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.bench.answer.addon import SLOW_COUNT_SECONDS, AnswerAddon
 from veupathdb.testing.wire.bench.clock import SystemClock
-from veupathdb.testing.wire.bench.conform import RACES, ConformReport, conform
+from veupathdb.testing.wire.bench.conform import ConformReport, conform
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import (
     Account,
@@ -35,6 +35,7 @@ from veupathdb.testing.wire.bench.fill_plan import (
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.pilot_check import pilot_check
 from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
+from veupathdb.testing.wire.bench.races import RACES
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.bench.search_catalog import read_catalog
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot

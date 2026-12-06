@@ -8,7 +8,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 from mitmproxy import http
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.addon import is_current_user
@@ -23,6 +23,7 @@ from veupathdb.testing.wire.bench.answer.judged import (
     CREATED,
     LIST,
     list_reordered,
+    list_without,
     parsed,
     state_same,
 )
@@ -30,6 +31,7 @@ from veupathdb.testing.wire.bench.answer.model import AnswerRequest
 from veupathdb.testing.wire.bench.answer.route import family_of
 from veupathdb.testing.wire.bench.facts import Missing
 from veupathdb.testing.wire.bench.inventory import shape_of
+from veupathdb.testing.wire.bench.races import Race, RaceKind, deleted_in_flight
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
@@ -62,16 +64,6 @@ _APP = "GET /{p}/app"
 _DEPENDENT = "dependentParams"
 _BUNDLE = re.compile(rb"site-client\.bundle-([0-9a-f]+)\.js")
 _SITE_CONTENT = frozenset({_KEYED})
-
-
-class Race(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    cassette: str
-    seq: int
-
-
-RACES: TypeAdapter[list[Race]] = TypeAdapter(list[Race])
 
 
 class HandlerTally(BaseModel):
@@ -270,7 +262,10 @@ class _Run:
         races: Iterable[Race],
     ) -> None:
         self.store = store
-        self.races = frozenset(races)
+        self.races: dict[tuple[str, int], RaceKind] = {
+            (race.cassette, race.seq): race.kind for race in races
+        }
+        self.exchanges: list[Exchange] = []
         self.snapshot = snapshot
         self.host = snapshot.manifest.host
         hosts = frozenset({self.host})
@@ -308,6 +303,7 @@ class _Run:
         self.missed = False
         self.unfed = set()
         self.deploy = self._deploy_of(cassette)
+        self.exchanges = list(cassette.exchanges)
         for exchange in cassette.exchanges:
             if exchange.host != self.host:
                 self.elsewhere += 1
@@ -378,10 +374,26 @@ class _Run:
         raced = (
             difference is not None
             and kind == LIST
-            and Race(cassette=header.cassette, seq=exchange.seq) in self.races
-            and list_reordered(ours.content or b"", theirs, ids)
+            and self._raced(header, exchange, ours.content or b"", theirs, ids)
         )
         self._settled(tally, header, kind, where, difference, raced=raced)
+
+    def _raced(
+        self,
+        header: CassetteHeader,
+        exchange: Exchange,
+        mine: bytes,
+        theirs: bytes,
+        ids: IdMap,
+    ) -> bool:
+        match self.races.get((header.cassette, exchange.seq)):
+            case "order":
+                return list_reordered(mine, theirs, ids)
+            case "in_flight_delete":
+                deleted = deleted_in_flight(self.exchanges, exchange.seq, self._body)
+                return deleted is not None and list_without(mine, theirs, ids, deleted)
+            case None:
+                return False
 
     def _settled(
         self,

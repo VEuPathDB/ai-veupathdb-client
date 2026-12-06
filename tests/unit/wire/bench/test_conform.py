@@ -21,9 +21,9 @@ from veupathdb.testing.wire.bench.conform import (
     ConformReport,
     FamilyTally,
     HandlerTally,
-    Race,
     conform,
 )
+from veupathdb.testing.wire.bench.races import Race
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.serve import served
 from veupathdb.testing.wire.signing import CASE_CLAIM
@@ -810,7 +810,7 @@ def test_a_cassette_inside_an_earlier_deploys_window_goes_to_that_deploy(
 def _raced(store: WireStore) -> list[Race]:
     listed = store.read_cassette("t/one")
     assert listed is not None
-    return [Race(cassette="t/one", seq=listed.exchanges[-1].seq)]
+    return [Race(cassette="t/one", seq=listed.exchanges[-1].seq, kind="order")]
 
 
 def _list_tally(report: ConformReport) -> HandlerTally:
@@ -1008,3 +1008,74 @@ def test_a_snapshot_admits_what_a_conform_report_shows_equal(
         assert snapshot.manifest.admitted == ["tm_count"]
     with Snapshot(tmp_path / "first") as snapshot:
         assert snapshot.manifest.admitted == []
+
+
+def _deleted_in_flight(
+    root: Path, recorded: list[int], *, between: bool = False
+) -> WireStore:
+    store = _two(root, [214698001, 214698000])
+    cassette = store.read_cassette("t/one")
+    assert cassette is not None
+    wire = Recorder(store)
+    *made, listed = cassette.exchanges
+    wire.exchanges = list(made)
+    wire.add("DELETE", f"{STRATEGIES}/214698001", status=204)
+    if between:
+        wire.add("GET", CATALOG, response=[{"urlSegment": GO}])
+    body = json.loads(store.read_body(listed.response or ""))
+    assert isinstance(body, list)
+    kept = [item for item in body if item["strategyId"] in recorded]
+    wire.add("GET", STRATEGIES, response=kept)
+    wire.cassette()
+    return store
+
+
+def _in_flight(store: WireStore) -> list[Race]:
+    listed = store.read_cassette("t/one")
+    assert listed is not None
+    return [
+        Race(cassette="t/one", seq=listed.exchanges[-1].seq, kind="in_flight_delete")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("recorded", "between", "differs", "exempt"),
+    [
+        ([214698001, 214698000], False, 0, 1),
+        ([214698001, 214698000], True, 1, 0),
+        ([214698000], False, 0, 0),
+    ],
+)
+def test_an_in_flight_delete_excuses_only_the_deleted_strategy(
+    tmp_path: Path, recorded: list[int], between: bool, differs: int, exempt: int
+) -> None:
+    store = _deleted_in_flight(tmp_path / "recorded", recorded, between=between)
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+
+    with Snapshot(tmp_path / "snap") as snapshot:
+        report = conform(snapshot, store, judging=True, races=_in_flight(store))
+
+    (state,) = [tally for tally in report.families if tally.family == "state"]
+    assert (state.differs, state.exempt) == (differs, exempt)
+
+
+def test_an_in_flight_delete_excuses_no_other_field(tmp_path: Path) -> None:
+    store = _deleted_in_flight(tmp_path / "recorded", [214698001, 214698000])
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+    cassette = store.read_cassette("t/one")
+    assert cassette is not None
+    *made, listed = cassette.exchanges
+    body = json.loads(store.read_body(listed.response or ""))
+    assert isinstance(body, list)
+    for item in body:
+        item["name"] = "renamed"
+    wire = Recorder(store)
+    wire.exchanges = list(made)
+    wire.add("GET", STRATEGIES, response=body)
+    wire.cassette()
+
+    with Snapshot(tmp_path / "snap") as snapshot:
+        report = conform(snapshot, store, judging=True, races=_in_flight(store))
+
+    (state,) = [tally for tally in report.families if tally.family == "state"]
+    assert (state.differs, state.exempt) == (1, 0)

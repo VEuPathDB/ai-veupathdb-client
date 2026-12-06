@@ -145,3 +145,22 @@ def list_reordered(mine: bytes, theirs: bytes, ids: IdMap) -> bool:
             )
         case _:
             return False
+
+
+def _strategy_of(item: JSONValue) -> str | None:
+    match item:
+        case {"strategyId": int() | str() as held}:
+            return str(held)
+        case _:
+            return None
+
+
+def list_without(mine: bytes, theirs: bytes, ids: IdMap, deleted: str) -> bool:
+    match parsed(theirs):
+        case list() as held if any(_strategy_of(one) == deleted for one in held):
+            kept = [one for one in held if _strategy_of(one) != deleted]
+            return _derived(IdMap(FAKE_USER_ID), parsed(mine)) == _derived(
+                ids, _created(ids, kept)
+            )
+        case _:
+            return False
