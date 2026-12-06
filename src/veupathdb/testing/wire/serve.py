@@ -3,39 +3,51 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 
-from mitmproxy import options
+from mitmproxy import http, options
 from mitmproxy.tools.dump import DumpMaster
 
-from veupathdb.testing.wire.addon import WireAddon
+
+class ProxyAddon(Protocol):
+    @property
+    def mode(self) -> str: ...
+
+    def request(self, flow: http.HTTPFlow) -> None: ...
 
 
 def proxy_master(
-    addon: WireAddon, host: str, port: int, confdir: Path, upstream: str | None = None
+    addon: ProxyAddon,
+    host: str,
+    port: int,
+    confdir: Path,
+    upstream: str | None = None,
 ) -> DumpMaster:
+    offline = addon.mode != "record"
     opts = options.Options(listen_host=host, listen_port=port, confdir=str(confdir))
     if upstream is not None:
-        if addon.mode == "replay":
-            msg = "a replaying proxy reaches no site, so it takes no upstream"
+        if offline:
+            msg = (
+                f"a proxy in {addon.mode} mode reaches no site, so it takes no upstream"
+            )
             raise ValueError(msg)
         opts.mode = [f"upstream:{upstream}"]
     master = DumpMaster(opts, with_termlog=True, with_dumper=False)
-    if addon.mode == "replay":
+    if offline:
         master.options.connection_strategy = "lazy"
         master.options.upstream_cert = False
-    cast("Callable[[WireAddon], None]", master.addons.add)(addon)
+    cast("Callable[[ProxyAddon], None]", master.addons.add)(addon)
     return master
 
 
 async def _run(
-    addon: WireAddon, host: str, port: int, confdir: Path, upstream: str | None
+    addon: ProxyAddon, host: str, port: int, confdir: Path, upstream: str | None
 ) -> None:
     await proxy_master(addon, host, port, confdir, upstream).run()
 
 
 def serve(
-    addon: WireAddon,
+    addon: ProxyAddon,
     *,
     host: str,
     port: int,

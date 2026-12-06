@@ -12,6 +12,7 @@ from veupathdb.json_types import JSONObject
 
 ALGORITHM = "ES512"
 CASSETTE_CLAIM = "e2e_cassette"
+CASE_CLAIM = "bench_case"
 _KEY_ID = "wire"
 
 
@@ -20,6 +21,7 @@ class TokenClaims(BaseModel):
 
     is_guest: bool = True
     e2e_cassette: str | None = None
+    bench_case: str | None = None
 
 
 def _jwk(key: ec.EllipticCurvePrivateKey | ec.EllipticCurvePublicKey) -> JSONObject:

@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 WireMode = Literal["replay", "record"]
 OPENAI_HOST = "api.openai.com"
 CONTROL = "/__wire/"
-_OPENAI_REFUSAL: JSONObject = {
+OPENAI_REFUSAL: JSONObject = {
     "error": {
         "message": "Incorrect API key provided.",
         "type": "invalid_request_error",
@@ -74,10 +74,43 @@ def cassette_email(cassette: str) -> str:
     return f"e2e+{digest}@strategist.test"
 
 
+def fenced_in(host: str, hosts: frozenset[str], oauth_host: str) -> bool:
+    return host in hosts or host in {oauth_host, OPENAI_HOST}
+
+
 def site_hosts(sites_file: Path) -> frozenset[str]:
     config = load_sites_config(str(sites_file))
     hosts = (urlsplit(site.base_url).hostname for site in config.sites.values())
     return frozenset(host for host in hosts if host)
+
+
+def current_user(email: str) -> JSONObject:
+    return {
+        "id": FAKE_USER_ID,
+        "email": email,
+        "isGuest": False,
+        "properties": {
+            "firstName": ACCOUNT_FIRST_NAME,
+            "lastName": ACCOUNT_LAST_NAME,
+            "organization": ACCOUNT_ORGANIZATION,
+        },
+    }
+
+
+def recorded_response(
+    status: int, content: bytes, content_type: str, set_cookies: Iterable[str]
+) -> http.Response:
+    response = http.Response.make(status, content)
+    if content_type:
+        response.headers["content-type"] = content_type
+    for name in set_cookies:
+        value = HERMETIC_GUEST_TOKEN if name == "Authorization" else REDACTED
+        response.headers.add("set-cookie", f"{name}={value}; Path=/")
+    return response
+
+
+def is_current_user(method: str, path: str) -> bool:
+    return method == "GET" and bool(_CURRENT_USER.search(path))
 
 
 class _Begin(BaseModel):
@@ -115,7 +148,7 @@ class _Seen(BaseModel):
     response: bytes
 
 
-def _json(
+def json_response(
     status: int, body: object, headers: dict[str, str] | None = None
 ) -> http.Response:
     return http.Response.make(
@@ -123,7 +156,7 @@ def _json(
     )
 
 
-def _token(request: http.Request) -> str | None:
+def request_token(request: http.Request) -> str | None:
     bearer = request.headers.get("authorization", "")
     if bearer.lower().startswith("bearer "):
         return bearer[len("bearer ") :].strip() or None
@@ -137,7 +170,7 @@ def _credential(token: str | None) -> Credential:
     return "guest" if claims is None or claims.is_guest else "registered"
 
 
-def _query(request: http.Request) -> list[tuple[str, str]]:
+def request_query(request: http.Request) -> list[tuple[str, str]]:
     return [(str(k), str(v)) for k, v in request.query.items(multi=True)]
 
 
@@ -195,7 +228,7 @@ class WireAddon:
         self._unanswered: dict[str, list[_Unanswered]] = {}
 
     def _allowed(self, host: str) -> bool:
-        return host in self.hosts or host in {self.oauth_host, OPENAI_HOST}
+        return fenced_in(host, self.hosts, self.oauth_host)
 
     def request(self, flow: http.HTTPFlow) -> None:
         request = flow.request
@@ -215,7 +248,7 @@ class WireAddon:
         request = flow.request
         if self.mode != "record" or request.pretty_host not in self.hosts:
             return
-        cassette = self._cassette_of(_credential(_token(request)))
+        cassette = self._cassette_of(_credential(request_token(request)))
         if cassette == STACK or flow.response is not None:
             return
         self._unanswered.setdefault(cassette, []).append(
@@ -239,9 +272,9 @@ class WireAddon:
         route = (request.method, urlsplit(request.path).path)
         match route:
             case ("GET", "/__wire/health"):
-                return _json(200, {"mode": self.mode})
+                return json_response(200, {"mode": self.mode})
             case ("GET", "/__wire/signing-key") if self.mode == "replay":
-                return _json(200, self.key.private_jwk())
+                return json_response(200, self.key.private_jwk())
             case ("POST", "/__wire/begin"):
                 return self._begin(_Begin.model_validate_json(request.content or b"{}"))
             case ("POST", "/__wire/end"):
@@ -249,7 +282,9 @@ class WireAddon:
             case ("POST", "/__wire/finish"):
                 return self._finish()
             case _:
-                return _json(404, {"error": f"no wire route {route[0]} {route[1]}"})
+                return json_response(
+                    404, {"error": f"no wire route {route[0]} {route[1]}"}
+                )
 
     def _begin(self, begin: _Begin) -> http.Response:
         if self._signer is not None:
@@ -259,10 +294,10 @@ class WireAddon:
             self._recorded[begin.cassette] = []
             self._writes[begin.cassette] = 0
             self._unanswered[begin.cassette] = []
-            return _json(200, {"cassette": begin.cassette, "token": token})
+            return json_response(200, {"cassette": begin.cassette, "token": token})
         self._played_for(begin.cassette).rewind()
         self._misses[begin.cassette] = []
-        return _json(200, {"cassette": begin.cassette})
+        return json_response(200, {"cassette": begin.cassette})
 
     def _end(self, end: _End) -> http.Response:
         if self.mode == "record":
@@ -271,18 +306,18 @@ class WireAddon:
             if unanswered:
                 report = self._unanswered_report(end.cassette, unanswered)
                 self._keep_shared_reads(end.cassette)
-                return _json(200, {"written": False, "report": report})
+                return json_response(200, {"written": False, "report": report})
             if not end.keep:
                 self._keep_shared_reads(end.cassette)
-                return _json(200, {"written": False})
+                return json_response(200, {"written": False})
             try:
                 self._write(end.cassette)
             except LeakError as error:
-                return _json(500, {"error": str(error)})
-            return _json(200, {"written": True})
+                return json_response(500, {"error": str(error)})
+            return json_response(200, {"written": True})
         misses = self._misses.pop(end.cassette, [])
         unsent = self._played_for(end.cassette).unsent_writes()
-        return _json(200, self._outcome(end.cassette, misses, unsent))
+        return json_response(200, self._outcome(end.cassette, misses, unsent))
 
     def _unanswered_report(self, cassette: str, unanswered: list[_Unanswered]) -> str:
         shown = (
@@ -322,13 +357,13 @@ class WireAddon:
 
     def _finish(self) -> http.Response:
         if self.mode == "replay":
-            return _json(200, self._outcome(STACK, self._stack_misses, []))
+            return json_response(200, self._outcome(STACK, self._stack_misses, []))
         try:
             self._write(STACK)
         except LeakError as error:
-            return _json(500, {"error": str(error)})
+            return json_response(500, {"error": str(error)})
         manifest = self.store.write_manifest()
-        return _json(200, {"cassettes": manifest.cassettes})
+        return json_response(200, {"cassettes": manifest.cassettes})
 
     @staticmethod
     def _outcome(
@@ -400,7 +435,7 @@ class WireAddon:
         )
         misses.append(miss)
         logger.warning(render_misses(cassette, [miss], []))
-        flow.response = _json(
+        flow.response = json_response(
             418,
             {"wireMiss": True, **miss.model_dump(mode="json", exclude={"body"})},
             {"X-Wire-Miss": "1"},
@@ -411,15 +446,15 @@ class WireAddon:
         host = request.pretty_host
         path = urlsplit(request.path).path
         if host == OPENAI_HOST:
-            return _json(401, _OPENAI_REFUSAL)
+            return json_response(401, OPENAI_REFUSAL)
         if host == self.oauth_host and path.endswith("/jwks"):
-            return _json(200, self.key.jwks())
-        token = _token(request)
+            return json_response(200, self.key.jwks())
+        token = request_token(request)
         claims = token_claims(token) if token else None
         if claims is not None and not claims.is_guest:
             if claims.e2e_cassette is None:
                 self._refuse(flow, STACK, "no-cassette", self._stack_misses)
-                return flow.response or _json(418, {})
+                return flow.response or json_response(418, {})
             return self._from_cassette(flow, claims.e2e_cassette)
         return self._from_cassette(flow, STACK)
 
@@ -427,8 +462,8 @@ class WireAddon:
         request = flow.request
         path = urlsplit(request.path).path
         email = cassette_email(cassette)
-        if cassette != STACK and request.method == "GET" and _CURRENT_USER.search(path):
-            return _json(200, self._current_user(email))
+        if cassette != STACK and is_current_user(request.method, path):
+            return json_response(200, current_user(email))
         body = re.sub(
             re.escape(email).encode(),
             ACCOUNT_EMAIL.encode(),
@@ -437,14 +472,18 @@ class WireAddon:
         )
         played = self._played_for(cassette)
         key = played.sent(
-            request.pretty_host, request.method, path, _query(request), body
+            request.pretty_host, request.method, path, request_query(request), body
         )
         write = changes_user_state(request.method, path)
         exchange = played.take(key, write=write)
         if exchange is None and answers_every_test(request.method, path):
             exchange = self._site_reads().get(
                 exchange_key(
-                    request.pretty_host, request.method, path, _query(request), body
+                    request.pretty_host,
+                    request.method,
+                    path,
+                    request_query(request),
+                    body,
                 )
             )
         misses = (
@@ -457,29 +496,12 @@ class WireAddon:
                 "used-up" if write and played.knows(key) else "unrecorded"
             )
             self._refuse(flow, cassette, reason, misses)
-            return flow.response or _json(418, {})
+            return flow.response or json_response(418, {})
         content = self.store.read_body(exchange.response) if exchange.response else b""
         content = content.replace(ACCOUNT_EMAIL.encode(), email.encode())
-        response = http.Response.make(exchange.status, content)
-        if exchange.content_type:
-            response.headers["content-type"] = exchange.content_type
-        for name in exchange.set_cookies:
-            value = HERMETIC_GUEST_TOKEN if name == "Authorization" else REDACTED
-            response.headers.add("set-cookie", f"{name}={value}; Path=/")
-        return response
-
-    @staticmethod
-    def _current_user(email: str) -> JSONObject:
-        return {
-            "id": FAKE_USER_ID,
-            "email": email,
-            "isGuest": False,
-            "properties": {
-                "firstName": ACCOUNT_FIRST_NAME,
-                "lastName": ACCOUNT_LAST_NAME,
-                "organization": ACCOUNT_ORGANIZATION,
-            },
-        }
+        return recorded_response(
+            exchange.status, content, exchange.content_type, exchange.set_cookies
+        )
 
     def _cassette_of(self, credential: Credential) -> str:
         if credential == "registered" and self._active is not None:
@@ -492,7 +514,7 @@ class WireAddon:
         self._watched.update(kept)
 
     def _note_secrets(self, request: http.Request) -> None:
-        token = _token(request)
+        token = request_token(request)
         self._keep_secrets(
             self._cassette_of(_credential(token)),
             [
@@ -507,15 +529,11 @@ class WireAddon:
         path = urlsplit(request.path).path
         if host in {OPENAI_HOST, self.oauth_host} or path.endswith("/login"):
             return True
-        return (
-            credential == "registered"
-            and request.method == "GET"
-            and bool(_CURRENT_USER.search(path))
-        )
+        return credential == "registered" and is_current_user(request.method, path)
 
     def _record(self, flow: http.HTTPFlow, response: http.Response) -> None:
         request = flow.request
-        token = _token(request)
+        token = request_token(request)
         credential = _credential(token)
         content = response.content or b""
         cassette = self._cassette_of(credential)
@@ -538,7 +556,7 @@ class WireAddon:
             host=request.pretty_host,
             method=_METHOD.validate_python(request.method),
             path=path,
-            query=_query(request),
+            query=request_query(request),
             body=body,
             body_base64=base64,
             credential=credential,

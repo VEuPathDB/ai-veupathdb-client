@@ -15,6 +15,7 @@ from pydantic import SecretStr
 
 from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
+from veupathdb.testing.wire.bench.answer.addon import AnswerAddon
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import (
     Account,
@@ -35,11 +36,11 @@ from veupathdb.testing.wire.bench.pilot_check import pilot_check
 from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.bench.search_catalog import read_catalog
-from veupathdb.testing.wire.bench.snapshot import write_snapshot
+from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
-from veupathdb.testing.wire.serve import serve
+from veupathdb.testing.wire.serve import ProxyAddon, serve
 from veupathdb.testing.wire.signer import PasswordSigner
 from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk.site_router import load_sites_config
@@ -53,8 +54,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m veupathdb.testing.wire")
     commands = parser.add_subparsers(dest="command", required=True)
     serving = commands.add_parser("serve")
-    serving.add_argument("--mode", choices=["replay", "record"], required=True)
-    serving.add_argument("--wire", type=Path, required=True)
+    serving.add_argument(
+        "--mode", choices=["replay", "record", "answer"], required=True
+    )
+    serving.add_argument("--wire", type=Path, default=None)
+    serving.add_argument("--snapshot", type=Path, default=None)
     serving.add_argument("--sites", type=Path, required=True)
     serving.add_argument("--host", required=True)
     serving.add_argument("--port", type=int, default=8080)
@@ -231,24 +235,43 @@ def _signer(args: argparse.Namespace) -> PasswordSigner | None:
     return PasswordSigner(service, email, password, client)
 
 
+def _serve(args: argparse.Namespace, addon: ProxyAddon) -> None:
+    serve(
+        addon,
+        host=args.host,
+        port=args.port,
+        confdir=args.confdir,
+        upstream=args.upstream,
+    )
+
+
+def _serving(args: argparse.Namespace) -> None:
+    hosts = site_hosts(args.sites)
+    if args.mode == "answer":
+        if args.snapshot is None:
+            message = "serve --mode answer needs --snapshot"
+            raise SystemExit(message)
+        with Snapshot(args.snapshot) as snapshot:
+            _serve(args, AnswerAddon(snapshot, hosts, oauth_url=args.oauth_url))
+        return
+    if args.wire is None:
+        message = f"serve --mode {args.mode} needs --wire"
+        raise SystemExit(message)
+    addon = WireAddon(
+        args.mode,
+        WireStore(args.wire),
+        hosts,
+        oauth_url=args.oauth_url,
+        signer=_signer(args),
+    )
+    _serve(args, addon)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
     match args.command:
         case "serve":
-            addon = WireAddon(
-                args.mode,
-                WireStore(args.wire),
-                site_hosts(args.sites),
-                oauth_url=args.oauth_url,
-                signer=_signer(args),
-            )
-            serve(
-                addon,
-                host=args.host,
-                port=args.port,
-                confdir=args.confdir,
-                upstream=args.upstream,
-            )
+            _serving(args)
         case "refresh":
             email, password = _account()
             code = asyncio.run(_refresh(args, email, password))
