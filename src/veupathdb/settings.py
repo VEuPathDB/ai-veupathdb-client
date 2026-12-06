@@ -12,6 +12,10 @@ DEFAULT_INTERNAL_STRATEGY_NAME_PREFIX = "__internal__:"
 DEFAULT_CONCURRENT_SEARCHES_PER_SITE = 4
 
 
+def library_agent() -> str:
+    return f"veupathdb-py/{version('veupathdb-py')}"
+
+
 class VEuPathDBSettings(BaseSettings):
     """What the client needs to reach a site.
 
@@ -46,7 +50,7 @@ class VEuPathDBSettings(BaseSettings):
         description="Prefixes this deployment tagged its helper strategies with before. A name under one is still a helper; no new name takes one.",
     )
     veupathdb_user_agent: str = Field(
-        default_factory=lambda: f"veupathdb-py/{version('veupathdb-py')}",
+        default_factory=library_agent,
         description="The User-Agent every request to a VEuPathDB service carries, so site operators can tell which application sent it.",
     )
     veupathdb_concurrent_searches_per_site: int = Field(

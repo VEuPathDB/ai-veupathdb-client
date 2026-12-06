@@ -11,8 +11,14 @@ import pytest
 from pydantic import ValidationError
 from tests.unit.wire.bench._fill_wire import EMAIL, NIGHT, FakeClock, budget_at, pilot
 
+from veupathdb.settings import (
+    VEuPathDBSettings,
+    use_veupathdb_settings_source,
+    veupathdb_settings_source,
+)
 from veupathdb.testing.wire.__main__ import main
 from veupathdb.testing.wire.bench.fill import Budget, Limits, fill_client
+from veupathdb.testing.wire.bench.fill_pace import Pace, Site
 
 Answer = Callable[[httpx.Request], httpx.Response]
 _SITES = ["qa.plasmodb.org", "qa.toxodb.org", "qa.fungidb.org", "qa.cryptodb.org"]
@@ -74,19 +80,25 @@ async def test_a_503_waits_until_the_date_its_retry_after_names(
     assert (answered.status_code, len(sent), clock.slept) == (200, 2, [90.0])
 
 
-async def test_throttles_without_retry_after_back_off_from_30_s_to_10_min(
+async def test_throttles_without_retry_after_back_off_from_30_s(
     tmp_path: Path,
 ) -> None:
     clock = FakeClock(NIGHT)
     budget = budget_at(tmp_path, clock)
-    answer, sent = _answers(*[httpx.Response(429) for _ in range(7)])
+    answer, sent = _answers(*[httpx.Response(429) for _ in range(4)])
 
     with budget.hold():
         answered = await _get(budget, answer)
 
-    assert answered.status_code == 200
-    assert len(sent) == 8
-    assert clock.slept == [30.0, 60.0, 120.0, 240.0, 480.0, 600.0, 600.0]
+    assert (answered.status_code, len(sent)) == (200, 5)
+    assert clock.slept == [30.0, 60.0, 120.0, 240.0]
+
+
+def test_a_backoff_is_at_most_ten_minutes() -> None:
+    pace = Pace(FakeClock(NIGHT), 0.25)
+    site = Site(throttles=6)
+
+    assert pace.backoff(site, httpx.Response(429)) == 600.0
 
 
 async def test_three_503s_still_stop_the_run(tmp_path: Path) -> None:
@@ -206,3 +218,60 @@ def test_the_fill_command_refuses_a_day_cap_over_35000(
 
     assert stopped.value.code == 2
     assert "less than or equal to 35000" in capsys.readouterr().err
+
+
+async def test_the_user_agent_ignores_an_overriding_setting(tmp_path: Path) -> None:
+    previous = veupathdb_settings_source()
+    host = VEuPathDBSettings(veupathdb_user_agent="Strategist/9 (+https://e.org)")
+    use_veupathdb_settings_source(lambda: host)
+    budget = budget_at(tmp_path, FakeClock(NIGHT))
+    answer, sent = _answers()
+
+    try:
+        with budget.hold():
+            await _get(budget, answer)
+    finally:
+        use_veupathdb_settings_source(previous)
+
+    assert sent[0].headers["User-Agent"] == (
+        f"veupathdb-py/{version('veupathdb-py')} strategist-benchmark-fill "
+        "(+https://github.com/VEuPathDB/pathfinder-app)"
+    )
+
+
+async def test_five_throttles_in_a_row_on_a_site_stop_the_run(tmp_path: Path) -> None:
+    clock = FakeClock(NIGHT)
+    budget = budget_at(tmp_path, clock)
+    answer, sent = _answers(
+        *[httpx.Response(429, headers={"Retry-After": "0"}) for _ in range(9)]
+    )
+
+    with budget.hold():
+        answered = await _get(budget, answer)
+
+    assert (answered.status_code, len(sent)) == (429, 5)
+    assert budget.stopped == f"5 throttles in a row from {_SITES[0]}"
+
+
+async def test_a_retry_after_over_ten_minutes_stops_the_run(tmp_path: Path) -> None:
+    clock = FakeClock(NIGHT)
+    budget = budget_at(tmp_path, clock)
+    answer, sent = _answers(httpx.Response(503, headers={"Retry-After": "601"}))
+
+    with budget.hold():
+        answered = await _get(budget, answer)
+
+    assert (answered.status_code, len(sent), clock.slept) == (503, 1, [])
+    assert budget.stopped == f"{_SITES[0]} asks for a pause of 601 s"
+
+
+async def test_a_throttle_at_the_cap_stops_before_its_wait(tmp_path: Path) -> None:
+    clock = FakeClock(NIGHT)
+    budget = budget_at(tmp_path, clock, Limits(cap=2))
+    answer, sent = _answers(*[httpx.Response(429) for _ in range(5)])
+
+    with budget.hold():
+        answered = await _get(budget, answer)
+
+    assert (answered.status_code, len(sent), clock.slept) == (429, 2, [30.0])
+    assert "cap of 2" in budget.stopped

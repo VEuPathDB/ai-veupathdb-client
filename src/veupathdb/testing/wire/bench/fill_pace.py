@@ -7,7 +7,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from veupathdb.settings import user_agent_header
+from veupathdb.settings import library_agent
 from veupathdb.testing.wire.bench.clock import Clock
 
 FILL_AGENT = "strategist-benchmark-fill (+https://github.com/VEuPathDB/pathfinder-app)"
@@ -16,10 +16,11 @@ _FIRST_BACKOFF = 30.0
 _LONGEST_BACKOFF = 600.0
 _SLOWED_FOR = 100
 _ACROSS_SITES = 3
+_MOST_THROTTLES = 5
 
 
 def fill_headers() -> dict[str, str]:
-    return {"User-Agent": f"{user_agent_header()['User-Agent']} {FILL_AGENT}"}
+    return {"User-Agent": f"{library_agent()} {FILL_AGENT}"}
 
 
 def retry_after(value: str | None, now: datetime) -> float | None:
@@ -72,3 +73,10 @@ class Pace:
         site.throttles += 1
         site.slowed = _SLOWED_FOR
         return named if named is not None else min(exponential, _LONGEST_BACKOFF)
+
+    def halt(self, site: Site, host: str, wait: float) -> str | None:
+        if site.throttles >= _MOST_THROTTLES:
+            return f"{site.throttles} throttles in a row from {host}"
+        if wait > _LONGEST_BACKOFF:
+            return f"{host} asks for a pause of {wait:g} s"
+        return None

@@ -165,19 +165,34 @@ class Budget:
     def _sweeping(self, method: str) -> bool:
         return method == "DELETE" or self._closing
 
-    def _room(self, method: str) -> None:
+    def _refusal(self, method: str) -> str | None:
         try:
             counted = self.count()
         except (OSError, ValidationError) as error:
             raise self._broke(error) from error
         held_back = self._held_back(method)
         if counted >= self.limits.cap - held_back:
-            self._stop(f"the cap of {self.limits.cap} requests in 24 hours is reached")
-            raise BudgetStopError(self.stopped)
+            return f"the cap of {self.limits.cap} requests in 24 hours is reached"
         ceiling = self.bound.ceiling()
         if self.sent >= ceiling - held_back:
-            self._stop(f"the run reached its ceiling of {ceiling} requests")
+            return f"the run reached its ceiling of {ceiling} requests"
+        return None
+
+    def _room(self, method: str) -> None:
+        refused = self._refusal(method)
+        if refused is not None:
+            self._stop(refused)
             raise BudgetStopError(self.stopped)
+
+    def stop(self, reason: str) -> None:
+        self._stop(reason)
+
+    def foresee(self, method: str) -> None:
+        refused = self._refusal(method)
+        if refused is None and not self.window_open():
+            refused = "the off-hours window closed"
+        if refused is not None:
+            self._stop(refused)
 
     def _count_one(self, at: datetime) -> None:
         written = self.path.with_suffix(".tmp")
@@ -242,7 +257,14 @@ class BudgetTransport(httpx.AsyncBaseTransport):
                 async with self.pace.across:
                     response = await self._sent(request)
                 wait = self.pace.backoff(site, response)
-                if wait is None or self.budget.refuses(request.method):
+                if wait is None:
+                    return response
+                halted = self.pace.halt(site, request.url.host, wait)
+                if halted is None:
+                    self.budget.foresee(request.method)
+                else:
+                    self.budget.stop(halted)
+                if self.budget.refuses(request.method):
                     return response
                 await response.aclose()
                 await self.budget.clock.sleep(wait)
