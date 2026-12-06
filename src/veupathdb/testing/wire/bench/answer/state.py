@@ -296,6 +296,11 @@ def _edit_step(call: _Call) -> Answered | Miss:
     call.case.steps[step.id] = step.model_copy(
         update={"parameters": sent.parameters, "form": form}
     )
+    if step.strategy is not None:
+        held = call.case.strategies[step.strategy]
+        call.case.strategies[held.id] = held.model_copy(
+            update={"modified": call.case.writes.next()}
+        )
     return call.answered(204, _SEARCH_CONFIG, b"")
 
 
@@ -405,9 +410,10 @@ def _patch_strategy(call: _Call) -> Answered | Miss:
     if isinstance(sent, Miss):
         return sent
     changed = sent.model_dump(exclude_none=True)
-    call.case.strategies[strategy.id] = strategy.model_copy(
-        update={**changed, "modified": call.case.writes.next()}
-    )
+    if changed:
+        call.case.strategies[strategy.id] = strategy.model_copy(
+            update={**changed, "modified": call.case.writes.next()}
+        )
     return call.answered(204, STRATEGY_READ, b"")
 
 

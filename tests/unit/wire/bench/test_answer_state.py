@@ -1141,3 +1141,35 @@ def test_a_search_that_takes_a_step_is_a_transform_in_both_homes(
 
     assert _missed(missed) == f"transform search {transform}"
     assert transform in taking
+
+
+def _listed_ids(snapshot: Snapshot, case: CaseState) -> list[JSONValue]:
+    listed = _json(_send(snapshot, case, "GET", STRATEGIES))
+    assert isinstance(listed, list)
+    return [_object(item)["strategyId"] for item in listed]
+
+
+def test_a_member_step_edit_moves_its_strategy_to_the_head_of_the_list(
+    snapshot: Snapshot,
+) -> None:
+    case = CaseState("a")
+    first = _made(snapshot, case, "first")
+    second = _made(snapshot, case, "second")
+    root = case.strategies[first].root
+
+    edited = _send(
+        snapshot, case, "PUT", f"{STEPS}/{root}/search-config", {"parameters": GO_TWO}
+    )
+
+    assert _answered(edited).status == 204
+    assert _listed_ids(snapshot, case) == [first, second]
+
+
+def test_an_empty_strategy_patch_keeps_the_list_order(snapshot: Snapshot) -> None:
+    case = CaseState("a")
+    first = _made(snapshot, case, "first")
+    second = _made(snapshot, case, "second")
+
+    _send(snapshot, case, "PATCH", f"{STRATEGIES}/{first}", {})
+
+    assert _listed_ids(snapshot, case) == [second, first]
