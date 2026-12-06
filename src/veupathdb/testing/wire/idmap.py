@@ -21,7 +21,6 @@ _PARAMETERS = "parameters"
 _DUPLICATED = "duplicated-step-tree"
 _CURRENT = "current"
 _WINDOW = 6
-_SUCCESS = range(200, 300)
 
 
 class UnmappedIdError(ValueError):
@@ -161,7 +160,7 @@ class IdMap:
         before, after = recorded.minted(), answered.minted()
         if before is not None and after is not None:
             self._mint(kind, before, after, exchange.host, "/".join(parts))
-        if kind == STRATEGIES and after is not None and exchange.status in _SUCCESS:
+        if kind == STRATEGIES and after is not None and exchange.succeeded():
             self._held.update(
                 (STEPS, self._map.get((STEPS, step), step))
                 for step in _sent_steps(exchange.request_bytes())

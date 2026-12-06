@@ -17,6 +17,7 @@ from veupathdb.testing.wire.idmap import IdMap, UnmappedIdError
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import (
     STACK,
+    SUCCESS,
     Cassette,
     CassetteHeader,
     Credential,
@@ -207,7 +208,6 @@ class _Refreshed(BaseModel):
 Leftovers = Callable[[IdMap], list[tuple[str, str]]]
 Changed = Callable[[], None]
 _GONE = 404
-_SUCCESS = range(200, 300)
 
 
 class RequestNotSentError(httpx.TransportError):
@@ -219,7 +219,7 @@ def _unchanged() -> None:
 
 
 def deleted(status: int) -> bool:
-    return status in _SUCCESS or status == _GONE
+    return status in SUCCESS or status == _GONE
 
 
 class CassetteRun:

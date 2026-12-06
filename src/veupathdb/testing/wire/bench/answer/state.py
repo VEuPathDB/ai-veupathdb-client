@@ -518,7 +518,7 @@ def answer(
     shape = request.shape()
     handler = _HANDLERS.get((shape.method, shape.template))
     if handler is None:
-        return Miss(reason=f"{shape.method} {shape.template} is not served by state")
+        return Miss(reason=f"{shape.kind} is not served by state")
     slots = request.slots()
     return handler(_Call(request=request, case=case, snapshot=snapshot, slots=slots))
 
@@ -546,7 +546,7 @@ def apply_seed(exchange: Exchange, case: CaseState, snapshot: Snapshot) -> Miss 
         )
     case.seeded.learn(exchange, before, answered.body)
     shape = shape_of(exchange.method, exchange.path)
-    kind = f"{shape.method} {shape.template}"
+    kind = shape.kind
     if not state_same(kind, answered.body, before, case.seeded):
         return Miss(reason=f"the seed answered another body than {kind} recorded")
     return None

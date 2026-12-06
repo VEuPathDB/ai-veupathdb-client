@@ -334,9 +334,7 @@ def answer(
         return _searched(request, case, snapshot)
     if shape == _STEP_REPORT:
         return _stepped(request, case, snapshot)
-    return Miss(
-        reason=f"the computed family does not answer {shape.method} {shape.template}"
-    )
+    return Miss(reason=f"the computed family does not answer {shape.kind}")
 
 
 def fed(request: AnswerRequest, case: CaseState) -> None:

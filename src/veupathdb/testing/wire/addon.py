@@ -66,7 +66,6 @@ _OPENAI_REFUSAL: JSONObject = {
 _CURRENT_USER = re.compile(f"{re.escape(CURRENT_USER_PATH)}$")
 _JSON = {"content-type": "application/json"}
 _METHOD: TypeAdapter[Method] = TypeAdapter(Method)
-_ANSWERED = range(200, 300)
 
 
 def cassette_email(cassette: str) -> str:
@@ -337,7 +336,7 @@ class WireAddon:
         shared = [
             item
             for item in seen
-            if item.exchange.status in _ANSWERED
+            if item.exchange.succeeded()
             and answers_every_test(item.exchange.method, item.exchange.path)
         ]
         if not shared:

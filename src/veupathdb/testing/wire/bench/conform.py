@@ -52,7 +52,6 @@ _NEVER_COMPARED = "cachePreviouslyExisted"
 _META = "meta"
 _FOREVER = 4102444800
 _MISS_STATUS = 418
-_OK = 200
 _MISS_HEADER = "X-Bench-Miss"
 _HALTED = "halted"
 
@@ -214,10 +213,7 @@ def _deploy(
     exchanges: Iterable[Exchange], body: Callable[[Exchange], bytes]
 ) -> str | None:
     for exchange in exchanges:
-        if (
-            f"{exchange.method} {shape_of(exchange.method, exchange.path).template}"
-            == _APP
-        ):
+        if shape_of(exchange.method, exchange.path).kind == _APP:
             found = _BUNDLE.search(body(exchange))
             if found is not None:
                 return found.group(1).decode()
@@ -249,7 +245,7 @@ def _difference(
             same = _report_body(parsed(mine)) == _report_body(parsed(theirs))
         case "state":
             same = state_same(kind, mine, theirs, ids)
-        case _ if exchange.method != "GET" or exchange.status != _OK:
+        case _ if exchange.method != "GET" or not exchange.ok():
             same = True
         case _:
             same = field_shape(parsed(mine)) == field_shape(parsed(theirs))
@@ -341,7 +337,7 @@ class _Run:
     ) -> None:
         sent, request = self._sent(exchange, ids, cookie)
         shape = sent.shape()
-        kind = f"{shape.method} {shape.template}"
+        kind = shape.kind
         family = (
             _IDENTITY
             if is_current_user(exchange.method, sent.path)
@@ -350,7 +346,7 @@ class _Run:
         tally = self.tally(family)
         tally.sent += 1
         tally.handler(kind).sent += 1
-        if family == _COMPUTED and kind.endswith(_STANDARD) and exchange.status == _OK:
+        if family == _COMPUTED and kind.endswith(_STANDARD) and exchange.ok():
             self._evidence(self._body(exchange))
         if self.unfed & set(segments(exchange.path)):
             tally.unfed += 1
@@ -441,7 +437,7 @@ class _Run:
         theirs: bytes,
     ) -> None:
         match self.addon:
-            case JudgingAddon() if exchange.status == _OK:
+            case JudgingAddon() if exchange.ok():
                 self.addon.feed(case, sent)
             case _:
                 return

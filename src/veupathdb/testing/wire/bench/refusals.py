@@ -16,7 +16,6 @@ from veupathdb.testing.wire.models import Exchange
 _STEPS = "/users/{u}/steps"
 _REPLAYED = frozenset({400, 422})
 _REFUSED = range(400, 500)
-_ACCEPTED = range(200, 300)
 
 
 class RefusalConflictError(ValueError):
@@ -62,7 +61,7 @@ class StepRefusals:
             if exchange.status in _REFUSED:
                 held = Refused(exchange=exchange, body=body(exchange))
                 self._refused.setdefault(key, []).append(held)
-            elif exchange.status in _ACCEPTED:
+            elif exchange.succeeded():
                 accepted.add(key)
         both = sorted(accepted & self._refused.keys())
         if both:

@@ -114,8 +114,7 @@ def _refusal(miss: BenchMiss) -> http.Response:
 
 
 def _shape_name(request: http.Request) -> str:
-    shape = shape_of(request.method, urlsplit(request.path).path)
-    return f"{shape.method} {shape.template}"
+    return shape_of(request.method, urlsplit(request.path).path).kind
 
 
 def _control_body[T: BaseModel](
@@ -290,7 +289,7 @@ class _Answering(ABC):
             method=request.method,
             host=request.host,
             path=request.path,
-            shape=f"{shape.method} {shape.template}",
+            shape=shape.kind,
             family=family,
             reason=reason,
         )

@@ -53,7 +53,6 @@ _CLOSES = 6
 _SATURDAY = 5
 _SERVER_ERROR = 500
 _REFUSED = range(400, 500)
-_OK = 200
 _ROLLING = timedelta(hours=24)
 FILL_LEFT = "fill-left.json"
 _STRATEGY = f"{STRATEGIES}/"
@@ -360,7 +359,7 @@ def _definitions(out: WireStore, cassette: Cassette | None) -> list[_SearchData]
         raise _DefinitionError(message)
     read: list[_SearchData] = []
     for exchange in cassette.exchanges:
-        if exchange.status != _OK or exchange.response is None:
+        if not exchange.ok() or exchange.response is None:
             message = f"{exchange.path} answered {exchange.status}"
             raise _DefinitionError(message)
         try:

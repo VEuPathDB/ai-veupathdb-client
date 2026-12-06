@@ -51,6 +51,10 @@ class Shape(BaseModel, frozen=True):
     method: str
     template: str
 
+    @property
+    def kind(self) -> str:
+        return f"{self.method} {self.template}"
+
 
 def _placed(segments: list[str], rules: Mapping[str, tuple[str, ...]]) -> list[str]:
     placed: list[str] = []
@@ -158,4 +162,4 @@ CLASSES: Mapping[str, ShapeClass] = MappingProxyType(
 
 def class_of(method: str, path: str) -> ShapeClass:
     shape = shape_of(method, path)
-    return CLASSES.get(f"{shape.method} {shape.template}", "miss")
+    return CLASSES.get(shape.kind, "miss")

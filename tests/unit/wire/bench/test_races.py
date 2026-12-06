@@ -3,7 +3,10 @@ from pathlib import Path
 import pytest
 from tests.unit.wire.bench._wire import USER, Recorder
 
+from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire import Exchange, WireStore
+from veupathdb.testing.wire.bench.answer.judged import strategy_of
+from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.races import deleted_in_flight
 
 STRATEGIES = f"{USER}/strategies"
@@ -64,3 +67,29 @@ def test_a_later_read_that_still_shows_the_strategy_names_nothing(
     tmp_path: Path,
 ) -> None:
     assert _deleted(*_exchanges(tmp_path, later=[214698001, 214698000])) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "succeeded", "ok"),
+    [(200, True, True), (204, True, False), (302, False, False), (404, False, False)],
+)
+def test_an_exchange_names_its_success(
+    tmp_path: Path, status: int, succeeded: bool, ok: bool
+) -> None:
+    exchange = Recorder(WireStore(tmp_path)).add("GET", STRATEGIES, status=status)
+
+    assert (exchange.succeeded(), exchange.ok()) == (succeeded, ok)
+
+
+def test_a_shape_spells_its_kind() -> None:
+    assert shape_of("DELETE", f"{STRATEGIES}/5").kind == (
+        "DELETE /users/{u}/strategies/{id}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("item", "held"),
+    [({"strategyId": 5}, "5"), ({"strategyId": "5"}, "5"), ({"name": "s"}, None)],
+)
+def test_a_listed_strategy_names_its_id(item: JSONValue, held: str | None) -> None:
+    assert strategy_of(item) == held

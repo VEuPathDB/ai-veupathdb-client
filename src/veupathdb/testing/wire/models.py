@@ -32,6 +32,10 @@ CassetteId = Annotated[str, AfterValidator(_inside_the_tree)]
 BodyHash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
+SUCCESS = range(200, 300)
+OK = 200
+
+
 class Exchange(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -49,6 +53,12 @@ class Exchange(BaseModel):
     set_cookies: list[str] = Field(default_factory=list)
     response: BodyHash | None = None
     ms: float = 0.0
+
+    def succeeded(self) -> bool:
+        return self.status in SUCCESS
+
+    def ok(self) -> bool:
+        return self.status == OK
 
     def request_bytes(self) -> bytes:
         if self.body is None:

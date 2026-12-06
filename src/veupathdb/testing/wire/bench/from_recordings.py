@@ -61,7 +61,6 @@ from veupathdb.wdk import WDKIdentifier, WDKStepTree
 
 _logger = logging.getLogger(__name__)
 _TAXON = "GenesByTaxon"
-_SUCCESS = range(200, 300)
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
 _SEARCH_REPORT = Shape(
     method="POST", template="/record-types/{rt}/searches/{s}/reports/standard"
@@ -144,7 +143,7 @@ def _all_seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
 
 def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
     for one in _all_seen(cassette, site_host):
-        if one.exchange.status in _SUCCESS:
+        if one.exchange.succeeded():
             yield one
 
 
@@ -582,7 +581,7 @@ def facts_from_wire(stores: Sequence[WireStore], site_host: str, out: Path) -> N
 
 
 def _answer(store: WireStore, exchange: Exchange) -> ReportAnswer | Missing:
-    if exchange.status not in _SUCCESS:
+    if not exchange.succeeded():
         return Missing(what=f"report answered status {exchange.status}")
     return ReportAnswer.model_validate_json(_response(store, exchange))
 

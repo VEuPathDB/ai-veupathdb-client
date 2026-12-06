@@ -82,7 +82,6 @@ _REPORT = re.compile(
 _PAGE_OFFSETS = 200
 _PAGE_SIZE = 25
 _ATTEMPTS = 100_000
-_OK = 200
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _TERMS: TypeAdapter[list[str]] = TypeAdapter(list[str])
 
@@ -174,7 +173,7 @@ def _recorded(exchange: Exchange, host: str, organism: str) -> LeafSpec | None:
     found = _REPORT.fullmatch(exchange.path)
     if found is None or exchange.host != host or exchange.method != "POST":
         return None
-    if exchange.status != _OK or exchange.body is None:
+    if not exchange.ok() or exchange.body is None:
         return None
     try:
         sent = _SearchReport.model_validate_json(exchange.body)

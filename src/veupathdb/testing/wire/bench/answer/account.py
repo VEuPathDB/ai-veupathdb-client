@@ -21,7 +21,6 @@ DEFINITIONS = frozenset(
         "/record-types/{rt}/searches/{s}/refreshed-dependent-params",
     }
 )
-_OK = 200
 _STUDY = "/eda/studies/{id}"
 _STUDY_ID = re.compile(r"STUDY_[0-9A-Za-z]+")
 _OBJECT: TypeAdapter[JSONObject] = TypeAdapter(JSONObject)
@@ -69,12 +68,12 @@ def _user_studies(snapshot: Snapshot) -> frozenset[str]:
     found: set[str] = set()
     for exchange in snapshot.state:
         body = snapshot.state.body(exchange)
-        if exchange.path == PERMISSIONS and exchange.status == _OK and body:
+        if exchange.path == PERMISSIONS and exchange.ok() and body:
             granted = _Permissions.model_validate_json(body).per_dataset.values()
             found |= {g.study_id for g in granted if g.is_user_study}
     for exchange in snapshot.keyed:
         shape = shape_of(exchange.method, exchange.path)
-        if (shape.method, shape.template, exchange.status) == ("GET", _STUDY, _OK):
+        if (shape.method, shape.template) == ("GET", _STUDY) and exchange.ok():
             read = _StudyRead.model_validate_json(snapshot.keyed.body(exchange))
             if read.study.is_user_study:
                 found.add(exchange.path.rsplit("/", 1)[-1])
