@@ -3,9 +3,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_serializer
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import (
@@ -28,6 +27,7 @@ from veupathdb.testing.wire.bench.tree import (
 from veupathdb.testing.wire.bench.wdk_bodies import (
     ALIAS_TABLE,
     PAIR_COLUMNS,
+    TRANSCRIPT,
     UNIVERSE_COLUMNS,
     BooleanParameters,
     OrthologParameters,
@@ -43,6 +43,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     SearchTabularRequest,
     SentConfig,
     StepCreate,
+    StepKind,
     StepTreeWrite,
     TabularRequest,
     TaxonDefinition,
@@ -50,6 +51,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     UniverseRow,
     alias_rows,
     is_step_input,
+    search_kind,
     search_node,
     threshold_node,
 )
@@ -58,11 +60,7 @@ from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk import WDKIdentifier, WDKStepTree
 
 _logger = logging.getLogger(__name__)
-_BOOLEAN = "boolean_question_"
-_TRANSCRIPT_BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
-_ORTHOLOGS = "GenesByOrthologs"
 _TAXON = "GenesByTaxon"
-_TRANSCRIPT = "transcript"
 _SUCCESS = range(200, 300)
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
 _SEARCH_REPORT = Shape(
@@ -88,8 +86,6 @@ _TREE_WRITES = (
     Shape(method="PATCH", template="/users/{u}/strategies/{id}"),
     Shape(method="PUT", template="/users/{u}/strategies/{id}/step-tree"),
 )
-
-StepKind = Literal["leaf", "combine", "orthologs", "transform"]
 
 
 class _Call(BaseModel, frozen=True):
@@ -156,6 +152,14 @@ class SearchDefinitions(BaseModel, frozen=True):
     record_types: dict[str, str]
     taking_a_step: frozenset[str]
 
+    @field_serializer("record_types")
+    def _sorted_types(self, held: dict[str, str]) -> dict[str, str]:
+        return dict(sorted(held.items()))
+
+    @field_serializer("taking_a_step")
+    def _sorted_searches(self, held: frozenset[str]) -> list[str]:
+        return sorted(held)
+
 
 def _site_seen(store: WireStore, site_host: str) -> list[_Seen]:
     return [one for cassette in store.cassettes() for one in _seen(cassette, site_host)]
@@ -199,7 +203,7 @@ def _taking_a_step(store: WireStore, seen: list[_Seen]) -> set[str]:
         if one.shape.template == _DEFINITION
         and SearchDefinition.model_validate_json(
             _response(store, one.exchange)
-        ).takes_a_step()
+        ).search_data.takes_a_step()
     }
 
 
@@ -299,17 +303,8 @@ class _Steps:
         spec = self._specs.get(step)
         if spec is None:
             return None
-        if spec.search == _TRANSCRIPT_BOOLEAN:
-            return "combine"
-        if spec.search == _ORTHOLOGS:
-            return "orthologs"
-        if (
-            spec.search.startswith(_BOOLEAN)
-            or spec.search in self._taking_a_step
-            or step in self._fed
-        ):
-            return "transform"
-        return "leaf"
+        kind = search_kind(spec.search, self._taking_a_step)
+        return "transform" if kind == "leaf" and step in self._fed else kind
 
     def tree(self, step: int) -> Node | Missing:
         spec = self._specs.get(step)
@@ -484,7 +479,7 @@ def _put_site_organisms(facts: FactStore, body: bytes) -> None:
 
 
 def _taxon(seen: _Seen) -> bool:
-    return (seen.slots["{rt}"], seen.slots["{s}"]) == (_TRANSCRIPT, _TAXON)
+    return (seen.slots["{rt}"], seen.slots["{s}"]) == (TRANSCRIPT, _TAXON)
 
 
 def _stored_taxon(store: WireStore, facts: FactStore, seen: _Seen) -> bool:

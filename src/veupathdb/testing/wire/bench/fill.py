@@ -25,13 +25,13 @@ from pydantic import (
 from veupathdb.domain.parameters.wdk_vocab import WDKVocabulary, flatten_vocab
 from veupathdb.testing.wire.bench.plan import (
     DEFINITIONS,
-    ORTHOLOGS,
     PLAN_PREFIX,
     SETUP,
     Plan,
     PlanInputs,
     RunBound,
 )
+from veupathdb.testing.wire.bench.wdk_bodies import GENE_RESULT, ORTHOLOGS
 from veupathdb.testing.wire.idmap import IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import STRATEGIES, Cassette
@@ -45,7 +45,7 @@ from veupathdb.testing.wire.refresh import (
 )
 from veupathdb.testing.wire.store import WireStore
 
-ORTHOLOG_PARAMETERS = ["gene_result", "organism", "isSyntenic"]
+ORTHOLOG_PARAMETERS = [GENE_RESULT, "organism", "isSyntenic"]
 
 _EASTERN = ZoneInfo("America/New_York")
 _OPENS = 21

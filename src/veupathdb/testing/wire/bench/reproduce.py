@@ -11,7 +11,6 @@ from pyroaring import FrozenBitMap
 from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page, unordered
 from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.from_recordings import (
-    StepKind,
     StepReport,
     recorded_reports,
     search_definitions,
@@ -23,7 +22,7 @@ from veupathdb.testing.wire.bench.tree import (
     Node,
     ThresholdNode,
 )
-from veupathdb.testing.wire.bench.wdk_bodies import Pagination, ReportAnswer
+from veupathdb.testing.wire.bench.wdk_bodies import Pagination, ReportAnswer, StepKind
 from veupathdb.testing.wire.store import WireStore
 
 Kind = Literal["leaf_count", "step_count", "step_ids", "orthologs", "page"]

@@ -1062,3 +1062,82 @@ def test_the_release_version_is_the_snapshots_build(tmp_path: Path) -> None:
     assert read["releaseVersion"] == "73"
     assert isinstance(listed, list)
     assert [_object(item)["releaseVersion"] for item in listed] == ["73"]
+
+
+def _refusals(tmp_path: Path, answers: list[tuple[int, bytes]]) -> Snapshot:
+    store = WireStore(tmp_path / "wire")
+    wire = Recorder(store)
+    wire.add(
+        "GET",
+        f"{SERVICE}/record-types/transcript/searches/{GO}",
+        response={"searchData": _object(RECORDED["definitions"])[GO]},
+    )
+    sent = {"searchName": GO, "searchConfig": {"parameters": GO_REFUSED}}
+    for status, body in answers:
+        wire.add_raw("POST", STEPS, sent, body, status)
+    wire.cassette()
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+    return Snapshot(tmp_path / "snap")
+
+
+def _refused_create(snapshot: Snapshot) -> Answered | Miss:
+    sent = {"searchName": GO, "searchConfig": {"parameters": GO_REFUSED}}
+    with snapshot:
+        return _send(snapshot, CaseState("a"), "POST", STEPS, sent)
+
+
+def test_a_refusal_with_an_accepted_create_of_the_same_key_is_not_replayed(
+    tmp_path: Path,
+) -> None:
+    snapshot = _refusals(tmp_path, [(422, REFUSED), (200, b'{"id": 227426999}')])
+
+    answered = _refused_create(snapshot)
+
+    assert not (isinstance(answered, Answered) and answered.status == 422)
+
+
+def test_two_different_refusals_of_one_key_are_a_miss(tmp_path: Path) -> None:
+    snapshot = _refusals(tmp_path, [(422, REFUSED), (403, b"forbidden")])
+
+    assert _missed(_refused_create(snapshot)) == (
+        f"the recorded refusals of transcript {GO} disagree"
+    )
+
+
+def test_one_refusal_of_a_key_is_replayed(tmp_path: Path) -> None:
+    snapshot = _refusals(tmp_path, [(422, REFUSED), (422, REFUSED)])
+
+    answered = _refused_create(snapshot)
+
+    assert isinstance(answered, Answered)
+    assert (answered.status, answered.body) == (422, REFUSED)
+
+
+def test_a_search_that_takes_a_step_is_a_transform_in_both_homes(
+    tmp_path: Path,
+) -> None:
+    store = WireStore(tmp_path / "wire")
+    wire = Recorder(store)
+    transform = "GenesByWeightFilter"
+    wire.add(
+        "GET",
+        f"{SERVICE}/record-types/transcript/searches/{transform}",
+        response={
+            "searchData": {
+                "urlSegment": transform,
+                "displayName": "Weight",
+                "shortDisplayName": "Weight",
+                "parameters": [{"name": "gene_result", "type": "input-step"}],
+            }
+        },
+    )
+    wire.cassette()
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+    sent = {"searchName": transform, "searchConfig": {"parameters": {"min": "1"}}}
+
+    with Snapshot(tmp_path / "snap") as opened:
+        missed = _send(opened, CaseState("a"), "POST", STEPS, sent)
+        taking = opened.taking_a_step
+
+    assert _missed(missed) == f"transform search {transform}"
+    assert transform in taking

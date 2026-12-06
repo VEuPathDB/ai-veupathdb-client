@@ -27,6 +27,7 @@ from veupathdb.testing.wire.bench.records import RecordId
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import Node, column_value
 from veupathdb.testing.wire.bench.wdk_bodies import (
+    TRANSCRIPT,
     TRANSCRIPT_LENGTH,
     ReportConfig,
     ReportRequest,
@@ -37,7 +38,6 @@ _SEARCH_REPORT = Shape(
     method="POST", template="/record-types/{rt}/searches/{s}/reports/standard"
 )
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
-_TRANSCRIPT = "transcript"
 _TRANSCRIPT_CLASS = "TranscriptRecordClasses.TranscriptRecordClass"
 ADMITTED_ATTRIBUTES: frozenset[str] = frozenset()
 _EVERY_RECORD = -1
@@ -252,7 +252,7 @@ def _report(shown: _Shown, config: ReportConfig, facts: FactStore) -> _Report | 
             pagination=_window(config),
             view_total_count=shown.view,
             sorting=config.sorting,
-            record_class_name=_TRANSCRIPT,
+            record_class_name=TRANSCRIPT,
             response_count=len(records),
             attributes=config.attributes,
             total_count=shown.total,
@@ -293,7 +293,7 @@ def _searched(
 ) -> Answered | Miss:
     slots = request.slots()
     record_type, search = slots["{rt}"], slots["{s}"]
-    if record_type != _TRANSCRIPT:
+    if record_type != TRANSCRIPT:
         return Miss(reason=f"record type {record_type}")
     try:
         sent = SearchReportRequest.model_validate_json(request.body)

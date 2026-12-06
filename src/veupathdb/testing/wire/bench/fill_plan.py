@@ -14,7 +14,6 @@ from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.bench.plan import (
     DEFINITIONS,
     HOST,
-    ORTHOLOGS,
     PLAN_PREFIX,
     SETUP,
     PlanInputs,
@@ -24,6 +23,11 @@ from veupathdb.testing.wire.bench.search_catalog import SearchCatalog
 from veupathdb.testing.wire.bench.tree import ThresholdColumn
 from veupathdb.testing.wire.bench.wdk_bodies import (
     ALIAS_TABLE,
+    LEFT_INPUT,
+    ORTHOLOGS,
+    RECORD_CLASS,
+    RIGHT_INPUT,
+    TRANSCRIPT_BOOLEAN,
     TRANSCRIPT_LENGTH,
     PairRow,
     UniverseRow,
@@ -67,8 +71,6 @@ PAIR_ATTRIBUTES = tuple(PairRow.model_fields)
 
 _TM = "GenesByTransmembraneDomains"
 _EXONS = "GenesByExonCount"
-_RECORD_CLASS = "TranscriptRecordClasses_TranscriptRecordClass"
-_BOOLEAN = f"boolean_question_{_RECORD_CLASS}"
 _SEARCHES = "/record-types/transcript/searches"
 _EXPANDED = (("expandParams", "true"),)
 _IDS: JSONObject = {"attributes": ["primary_key"]}
@@ -408,11 +410,11 @@ def _emit(template: _Template, node: PlannedNode) -> JSONObject:
         case PlannedBoolean(operator=operator, left=left, right=right):
             primary, secondary = _emit(template, left), _emit(template, right)
             parameters = {
-                f"bq_left_op_{_RECORD_CLASS}": "",
-                f"bq_right_op_{_RECORD_CLASS}": "",
+                f"{LEFT_INPUT}{RECORD_CLASS}": "",
+                f"{RIGHT_INPUT}{RECORD_CLASS}": "",
                 "bq_operator": operator,
             }
-            step = template.step(_BOOLEAN, parameters)
+            step = template.step(TRANSCRIPT_BOOLEAN, parameters)
             return {
                 "stepId": step,
                 "primaryInput": primary,
@@ -547,7 +549,7 @@ def pilot_plan(
     thresholds = _completed(catalog, threshold_samples(draws, organisms))
     catalog.completed(ORTHOLOGS, _orthologs(organisms[0], "no"))
     searches = {leaf.search for leaf in [*leaves, *thresholds]} | {ORTHOLOGS}
-    _screened(HOST, searches | {_BOOLEAN})
+    _screened(HOST, searches | {TRANSCRIPT_BOOLEAN})
     inputs = PlanInputs(
         seed=seed,
         organisms=list(organisms),

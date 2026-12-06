@@ -28,15 +28,17 @@ from veupathdb.testing.wire.bench.answer.model import (
     StepRecord,
     StrategyRecord,
 )
-from veupathdb.testing.wire.bench.answer.recorded import compact, recorded
+from veupathdb.testing.wire.bench.answer.recorded import (
+    Disagreeing,
+    Template,
+    compact,
+    record_type_of,
+    recorded,
+)
 from veupathdb.testing.wire.bench.answer.state_json import (
-    GENE_RESULT,
-    LEFT,
-    RIGHT,
     STEP_READ,
     STRATEGY_LIST,
     STRATEGY_READ,
-    TRANSCRIPT,
     Read,
     list_json,
     members,
@@ -46,16 +48,17 @@ from veupathdb.testing.wire.bench.answer.state_json import (
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import LeafNode
 from veupathdb.testing.wire.bench.wdk_bodies import (
+    GENE_RESULT,
+    LEFT_INPUT,
+    RIGHT_INPUT,
     BooleanParameters,
     OrthologParameters,
     SentConfig,
+    search_kind,
 )
 from veupathdb.testing.wire.models import Exchange
 from veupathdb.wdk import WDKStepTree
 
-_TRANSCRIPT_BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
-_BOOLEAN = "boolean_question_"
-_ORTHOLOGS = "GenesByOrthologs"
 _STEPS = "/users/{u}/steps"
 _SEARCH_CONFIG = "/users/{u}/steps/{id}/search-config"
 _STEP_TREE = "/users/{u}/strategies/{id}/step-tree"
@@ -159,16 +162,14 @@ def _parsed[T: BaseModel](kind: type[T], call: _Call) -> T | Miss:
 
 
 def _record_type(search: str, snapshot: Snapshot) -> str | Miss:
-    if search == _TRANSCRIPT_BOOLEAN:
-        return TRANSCRIPT
-    held = snapshot.record_types.get(search)
+    held = record_type_of(search, snapshot.record_types)
     if held is None:
         return Miss(reason=f"record type of search {search}")
     return held
 
 
 def _combine(parameters: dict[str, str]) -> StepForm | Miss:
-    if any(v for k, v in parameters.items() if k.startswith((LEFT, RIGHT))):
+    if any(v for k, v in parameters.items() if k.startswith((LEFT_INPUT, RIGHT_INPUT))):
         return Miss(reason="a new combine names its inputs")
     return CombineStep(op=BooleanParameters.model_validate(parameters).bq_operator)
 
@@ -197,13 +198,15 @@ def _leaf(
 def _judged(
     search: str, record_type: str, parameters: dict[str, str], call: _Call
 ) -> StepForm | Miss:
-    if search == _TRANSCRIPT_BOOLEAN:
-        return _combine(parameters)
-    if search.startswith(_BOOLEAN):
-        return Miss(reason=f"boolean search {search}")
-    if search == _ORTHOLOGS:
-        return _orthologs(parameters)
-    return _leaf(search, record_type, parameters, call)
+    match search_kind(search, call.snapshot.taking_a_step):
+        case "combine":
+            return _combine(parameters)
+        case "orthologs":
+            return _orthologs(parameters)
+        case "transform":
+            return Miss(reason=f"transform search {search}")
+        case _:
+            return _leaf(search, record_type, parameters, call)
 
 
 def _form(
@@ -215,6 +218,24 @@ def _form(
         return Miss(reason=f"parameters of {search}: {error.errors()[0]['msg']}")
 
 
+def _replayed_refusal(
+    record_type: str, search: str, parameters: dict[str, str], call: _Call
+) -> Answered | Miss | None:
+    match recorded(call.snapshot).refusal(record_type, search, parameters):
+        case Disagreeing():
+            return Miss(
+                reason=f"the recorded refusals of {record_type} {search} disagree"
+            )
+        case Template() as refused:
+            return Answered(
+                status=refused.exchange.status,
+                body=refused.body,
+                content_type=refused.exchange.content_type,
+            )
+        case _:
+            return None
+
+
 def _create_step(call: _Call) -> Answered | Miss:
     sent = _parsed(_StepCreate, call)
     if isinstance(sent, Miss):
@@ -223,16 +244,12 @@ def _create_step(call: _Call) -> Answered | Miss:
     if scoped is not None:
         return Miss(reason=scoped)
     parameters = sent.search_config.parameters
-    refused = recorded(call.snapshot).refusal(sent.search_name, parameters)
-    if refused is not None:
-        return Answered(
-            status=refused.exchange.status,
-            body=refused.body,
-            content_type=refused.exchange.content_type,
-        )
     record_type = _record_type(sent.search_name, call.snapshot)
     if isinstance(record_type, Miss):
         return record_type
+    refused = _replayed_refusal(record_type, sent.search_name, parameters, call)
+    if refused is not None:
+        return refused
     form = _form(sent.search_name, record_type, parameters, call)
     if isinstance(form, Miss):
         return form

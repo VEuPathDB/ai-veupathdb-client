@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -60,11 +61,30 @@ class _ReadConfig(_Wdk):
     parameters: dict[str, str] = Field(default_factory=dict)
 
 
-STEP_INPUTS = ("bq_left_op_", "bq_right_op_", "gene_result")
+TRANSCRIPT = "transcript"
+BOOLEAN = "boolean_question_"
+RECORD_CLASS = "TranscriptRecordClasses_TranscriptRecordClass"
+TRANSCRIPT_BOOLEAN = f"{BOOLEAN}{RECORD_CLASS}"
+ORTHOLOGS = "GenesByOrthologs"
+LEFT_INPUT = "bq_left_op_"
+RIGHT_INPUT = "bq_right_op_"
+GENE_RESULT = "gene_result"
+STEP_INPUTS = (LEFT_INPUT, RIGHT_INPUT, GENE_RESULT)
+StepKind = Literal["leaf", "combine", "orthologs", "transform"]
 
 
 def is_step_input(name: str) -> bool:
     return name.startswith(STEP_INPUTS)
+
+
+def search_kind(search: str, taking_a_step: Collection[str]) -> StepKind:
+    if search == TRANSCRIPT_BOOLEAN:
+        return "combine"
+    if search == ORTHOLOGS:
+        return "orthologs"
+    if search.startswith(BOOLEAN) or search in taking_a_step:
+        return "transform"
+    return "leaf"
 
 
 class ReadStep(_Wdk):
@@ -77,7 +97,7 @@ class ReadStrategy(_Wdk):
     steps: dict[int, ReadStep] = Field(default_factory=dict)
 
 
-_DEFAULT_FILTER = WDKFilterValue(
+DEFAULT_FILTER = WDKFilterValue(
     name="matched_transcript_filter_array", value={"values": ["Y"]}
 )
 
@@ -90,7 +110,7 @@ class SentConfig(_Sent):
 
     @model_validator(mode="after")
     def _keyed_by_parameters(self) -> SentConfig:
-        if any(sent != _DEFAULT_FILTER for sent in self.filters):
+        if any(sent != DEFAULT_FILTER for sent in self.filters):
             message = f"a search config sends filters {self.filters}"
             raise ValueError(message)
         if self.column_filters:
@@ -441,19 +461,25 @@ def search_node(
     return threshold
 
 
-class _SearchParameter(_Wdk):
+class SearchParameter(_Wdk):
     name: str
     type: str
 
 
-class _SearchData(_Wdk):
-    parameters: list[_SearchParameter] = Field(default_factory=list)
+class SearchData(_Wdk):
+    url_segment: str
+    display_name: str | None = None
+    short_display_name: str | None = None
+    description: str | None = None
+    parameters: tuple[SearchParameter, ...] = ()
+
+    def takes_a_step(self) -> bool:
+        return any(parameter.type == "input-step" for parameter in self.parameters)
+
+    def parameter_type(self, name: str) -> str | None:
+        typed = [one.type for one in self.parameters if one.name == name]
+        return typed[0] if typed else None
 
 
 class SearchDefinition(_Wdk):
-    search_data: _SearchData
-
-    def takes_a_step(self) -> bool:
-        return any(
-            parameter.type == "input-step" for parameter in self.search_data.parameters
-        )
+    search_data: SearchData

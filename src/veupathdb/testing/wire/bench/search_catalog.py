@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-_RECORD_TYPE = "transcript"
+from veupathdb.testing.wire.bench.wdk_bodies import TRANSCRIPT
 
 
 class SearchCatalog(BaseModel):
@@ -54,7 +54,7 @@ class _CatalogFile(BaseModel):
 
 def read_catalog(path: Path) -> SearchCatalog:
     held = _CatalogFile.model_validate_json(gzip.decompress(path.read_bytes()))
-    searches = held.searches.get(_RECORD_TYPE, [])
+    searches = held.searches.get(TRANSCRIPT, [])
     return SearchCatalog(
         parameters={s.urlSegment: s.paramNames for s in searches},
         defaults={

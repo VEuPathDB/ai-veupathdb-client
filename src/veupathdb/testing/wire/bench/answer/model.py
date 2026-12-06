@@ -18,7 +18,7 @@ from veupathdb.testing.wire.bench.tree import (
     OrthologNode,
     ThresholdNode,
 )
-from veupathdb.testing.wire.bench.wdk_bodies import search_node
+from veupathdb.testing.wire.bench.wdk_bodies import TRANSCRIPT, search_node
 from veupathdb.testing.wire.idmap import IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID, exchange_key
 
@@ -28,7 +28,6 @@ STEP_ID_BASE = 200_000_001
 STRATEGY_ID_BASE = 300_000_001
 DATASET_ID_BASE = 400_000_001
 GENE_BY_LOCUS_TAG = "GeneByLocusTag"
-_TRANSCRIPT = "transcript"
 
 
 class AnswerRequest(BaseModel):
@@ -206,7 +205,7 @@ class CaseState:
             return Miss(reason=scoped)
         if search != GENE_BY_LOCUS_TAG:
             return search_node(record_type, search, parameters)
-        if record_type != _TRANSCRIPT:
+        if record_type != TRANSCRIPT:
             return Miss(reason=f"{search} over record type {record_type}")
         given = _LocusTagParameters.model_validate(parameters).ds_gene_ids
         ids = self.datasets.get(given)

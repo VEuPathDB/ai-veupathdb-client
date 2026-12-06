@@ -8,10 +8,11 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict
 
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.from_recordings import (
+    SearchDefinitions,
     facts_from_wire,
     search_definitions,
 )
@@ -22,10 +23,8 @@ from veupathdb.testing.wire.store import WireStore
 FACTS = "facts.sqlite"
 KEYED = "keyed"
 STATE = "state"
-RECORD_TYPES = "record-types.json"
+SEARCHES = "searches.json"
 MANIFEST = "manifest.json"
-
-_RECORD_TYPES = TypeAdapter(dict[str, str])
 
 
 class SnapshotRefusedError(ValueError):
@@ -62,7 +61,7 @@ class _Sealed(BaseModel):
     facts: str
     keyed_store: str
     state_store: str
-    record_types: str
+    searches: str
 
     @classmethod
     def of(cls, manifest: SnapshotManifest, root: Path, facts: FactStore) -> _Sealed:
@@ -72,9 +71,7 @@ class _Sealed(BaseModel):
                 "facts": facts.digest(),
                 "keyed_store": store_sha(WireStore(root / KEYED)),
                 "state_store": store_sha(WireStore(root / STATE)),
-                "record_types": hashlib.sha256(
-                    (root / RECORD_TYPES).read_bytes()
-                ).hexdigest(),
+                "searches": hashlib.sha256((root / SEARCHES).read_bytes()).hexdigest(),
             }
         )
 
@@ -168,9 +165,9 @@ class Snapshot:
         )
         self.keyed = keyed_store(root)
         self.state = state_store(root)
-        self.record_types = _RECORD_TYPES.validate_json(
-            (root / RECORD_TYPES).read_bytes()
-        )
+        searches = SearchDefinitions.model_validate_json((root / SEARCHES).read_bytes())
+        self.record_types = searches.record_types
+        self.taking_a_step = searches.taking_a_step
         self.facts = FactStore.open_read_only(root / FACTS)
         sealed = _Sealed.of(self.manifest, root, self.facts)
         if sealed.sha() != self.manifest.sha:
@@ -325,8 +322,8 @@ def _build(
     keyed = _write_held(held, root / KEYED, KEYED)
     state = _write_held(_state(stores, host), root / STATE, STATE)
     definitions = search_definitions(stores, host)
-    searches = _RECORD_TYPES.dump_json(dict(sorted(definitions.record_types.items())))
-    (root / RECORD_TYPES).write_bytes(searches)
+    searches = definitions.model_dump_json().encode()
+    (root / SEARCHES).write_bytes(searches)
     facts_from_wire(stores, host, root / FACTS)
     with FactStore.open(root / FACTS) as facts:
         facts_sha = facts.digest()
@@ -339,7 +336,7 @@ def _build(
         facts=facts_sha,
         keyed_store=store_sha(keyed),
         state_store=store_sha(state),
-        record_types=hashlib.sha256(searches).hexdigest(),
+        searches=hashlib.sha256(searches).hexdigest(),
     )
     manifest = SnapshotManifest.model_validate(
         {

@@ -31,7 +31,6 @@ from veupathdb.testing.wire.bench.fill import FILL_LEFT, FillRefusedError, Limit
 from veupathdb.testing.wire.bench.fill_plan import ORGANISMS
 from veupathdb.testing.wire.bench.plan import (
     DEFINITIONS,
-    ORTHOLOGS,
     PLAN_PREFIX,
     SETUP,
     Plan,
@@ -39,6 +38,7 @@ from veupathdb.testing.wire.bench.plan import (
     load_plan,
     write_inputs,
 )
+from veupathdb.testing.wire.bench.wdk_bodies import ORTHOLOGS
 
 LISTED = f"GET {REAL_USER}/strategies"
 

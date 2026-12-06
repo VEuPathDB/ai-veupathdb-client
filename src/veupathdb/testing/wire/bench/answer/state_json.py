@@ -17,21 +17,25 @@ from veupathdb.testing.wire.bench.answer.model import (
     StepRecord,
     StrategyRecord,
 )
-from veupathdb.testing.wire.bench.answer.recorded import Definition, recorded
+from veupathdb.testing.wire.bench.answer.recorded import recorded
 from veupathdb.testing.wire.bench.snapshot import Snapshot
-from veupathdb.testing.wire.bench.wdk_bodies import is_step_input
+from veupathdb.testing.wire.bench.wdk_bodies import (
+    DEFAULT_FILTER,
+    GENE_RESULT,
+    LEFT_INPUT,
+    RIGHT_INPUT,
+    TRANSCRIPT,
+    SearchData,
+    is_step_input,
+)
 from veupathdb.testing.wire.key import FAKE_USER_ID
+from veupathdb.wdk import WDKFilterValue
 
-TRANSCRIPT = "transcript"
-LEFT = "bq_left_op_"
-RIGHT = "bq_right_op_"
-GENE_RESULT = "gene_result"
 STEP_READ = "/users/{u}/steps/{id}"
 STRATEGY_READ = "/users/{u}/strategies/{id}"
 STRATEGY_LIST = "/users/{u}/strategies"
 _ESTIMATED_SIZE = "estimatedSize"
 _DESCRIPTION = "description"
-_MATCHED = "matched_transcript_filter_array"
 _GENE_BOOLEAN = "gene_boolean_filter_array"
 _GENE_BOOLEAN_VALUES = MappingProxyType(
     {"INTERSECT": ["YY"], "UNION": ["YY", "YN", "NY"], "MINUS": ["YN"]}
@@ -72,7 +76,11 @@ class Read(BaseModel):
 
 def _filter(name: str, values: list[str]) -> JSONValue:
     held: list[JSONValue] = list(values)
-    return {"name": name, "disabled": False, "value": {"values": held}}
+    return _dumped(WDKFilterValue(name=name, value={"values": held}))
+
+
+def _dumped(sent: WDKFilterValue) -> JSONValue:
+    return _JSON.validate_python(sent.model_dump(mode="json"))
 
 
 def default_filters(step: StepRecord) -> list[JSONValue] | Miss:
@@ -85,7 +93,7 @@ def default_filters(step: StepRecord) -> list[JSONValue] | Miss:
                 return Miss(reason=f"default filter of a {op} combine")
             return [_filter(_GENE_BOOLEAN, values)]
         case _:
-            return [_filter(_MATCHED, ["Y"])]
+            return [_dumped(DEFAULT_FILTER)]
 
 
 def _input(step_id: int | None) -> str:
@@ -128,9 +136,9 @@ def read_parameters(step: StepRecord, snapshot: Snapshot) -> dict[str, str] | Mi
     match step.form:
         case CombineStep():
             for name in step.parameters:
-                if name.startswith(LEFT):
+                if name.startswith(LEFT_INPUT):
                     inputs[name] = _input(step.primary)
-                if name.startswith(RIGHT):
+                if name.startswith(RIGHT_INPUT):
                     inputs[name] = _input(step.secondary)
         case OrthologStep():
             inputs[GENE_RESULT] = _input(step.primary)
@@ -142,7 +150,7 @@ def read_parameters(step: StepRecord, snapshot: Snapshot) -> dict[str, str] | Mi
     return {**returned, **inputs}
 
 
-def definition(step: StepRecord, snapshot: Snapshot) -> Definition | Miss:
+def definition(step: StepRecord, snapshot: Snapshot) -> SearchData | Miss:
     held = recorded(snapshot).definitions.get(step.search)
     if held is None or held.display_name is None or held.short_display_name is None:
         return Miss(reason=f"definition of search {step.search}")

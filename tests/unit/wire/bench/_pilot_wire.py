@@ -25,7 +25,8 @@ from veupathdb.testing.wire.bench.fill_plan import (
     plan_trees,
     plan_universes,
 )
-from veupathdb.testing.wire.bench.plan import ORTHOLOGS, PlanInputs, write_inputs
+from veupathdb.testing.wire.bench.plan import PlanInputs, write_inputs
+from veupathdb.testing.wire.bench.wdk_bodies import ORTHOLOGS
 from veupathdb.testing.wire.models import Cassette, Exchange
 
 PF = ORGANISMS[0]

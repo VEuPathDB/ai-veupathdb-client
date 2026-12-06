@@ -21,7 +21,6 @@ CLASSES: tuple[str, ...] = (
 )
 SETUP = "bench/setup/0-orthologs"
 DEFINITIONS = "bench/setup/1-definitions"
-ORTHOLOGS = "GenesByOrthologs"
 PLAN_PREFIX = "strategist-bench-fill "
 SESSION_REQUESTS = 5
 
