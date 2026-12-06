@@ -133,6 +133,10 @@ def keyed_store(snap: Path) -> KeyedAnswers:
     return KeyedAnswers(WireStore(snap / KEYED))
 
 
+def _recorded(exchange: Exchange) -> tuple[str, int, str | None]:
+    return (exchange.key(), exchange.status, exchange.response)
+
+
 class StateRecordings:
     def __init__(self, store: WireStore) -> None:
         self._store = store
@@ -143,6 +147,10 @@ class StateRecordings:
             for exchange in self._exchanges
             if exchange.response is not None
         }
+        self._recorded = {_recorded(exchange) for exchange in self._exchanges}
+
+    def holds(self, exchange: Exchange) -> bool:
+        return _recorded(exchange) in self._recorded
 
     def __iter__(self) -> Iterator[Exchange]:
         return iter(self._exchanges)

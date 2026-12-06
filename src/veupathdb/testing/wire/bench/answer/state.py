@@ -16,6 +16,7 @@ from veupathdb.testing.wire.bench.answer.account import (
     without_user_studies,
 )
 from veupathdb.testing.wire.bench.answer.admission import admitted
+from veupathdb.testing.wire.bench.answer.judged import state_same
 from veupathdb.testing.wire.bench.answer.model import (
     Answered,
     AnswerRequest,
@@ -45,6 +46,7 @@ from veupathdb.testing.wire.bench.answer.state_json import (
     step_json,
     strategy_json,
 )
+from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import LeafNode
 from veupathdb.testing.wire.bench.wdk_bodies import (
@@ -538,9 +540,9 @@ def answer(
 
 
 def apply_seed(exchange: Exchange, case: CaseState, snapshot: Snapshot) -> Miss | None:
-    before = snapshot.state.body(exchange)
-    if before is None and exchange.response is not None:
-        return Miss(reason="the seed's recorded answer is not in the snapshot")
+    if not snapshot.state.holds(exchange):
+        return Miss(reason="the seed is not in the snapshot's recordings")
+    before = snapshot.state.body(exchange) or b""
     request = AnswerRequest(
         host=exchange.host,
         method=exchange.method,
@@ -548,8 +550,6 @@ def apply_seed(exchange: Exchange, case: CaseState, snapshot: Snapshot) -> Miss 
         query=tuple(exchange.query),
         body=case.seeded.rewrite_body(exchange.request_bytes().decode()).encode(),
     )
-    if request.host != snapshot.manifest.host:
-        return Miss(reason=f"host {request.host} is not the snapshot's")
     refused = admitted(request, "state")
     if refused is not None:
         return refused
@@ -560,5 +560,9 @@ def apply_seed(exchange: Exchange, case: CaseState, snapshot: Snapshot) -> Miss 
         return Miss(
             reason=f"the seed answered {answered.status}, recorded {exchange.status}"
         )
-    case.seeded.learn(exchange, before or b"", answered.body)
+    case.seeded.learn(exchange, before, answered.body)
+    shape = shape_of(exchange.method, exchange.path)
+    kind = f"{shape.method} {shape.template}"
+    if not state_same(kind, answered.body, before, case.seeded):
+        return Miss(reason=f"the seed answered another body than {kind} recorded")
     return None

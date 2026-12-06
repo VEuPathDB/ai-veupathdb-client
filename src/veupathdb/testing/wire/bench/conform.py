@@ -3,9 +3,8 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from datetime import datetime
-from types import MappingProxyType
 from urllib.parse import urlencode
 
 from mitmproxy import http
@@ -14,23 +13,21 @@ from pydantic import BaseModel, Field
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.addon import is_current_user
 from veupathdb.testing.wire.bench.answer import state
-from veupathdb.testing.wire.bench.answer.account import (
-    PERMISSIONS,
-    STUDIES,
-    without_user_studies,
-)
 from veupathdb.testing.wire.bench.answer.addon import AnswerAddon, BenchMiss
+from veupathdb.testing.wire.bench.answer.judged import (
+    ACCOUNT_LISTINGS,
+    CREATED,
+    parsed,
+    state_same,
+)
 from veupathdb.testing.wire.bench.answer.model import AnswerRequest
 from veupathdb.testing.wire.bench.answer.route import family_of
 from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot
-from veupathdb.testing.wire.bench.wdk_bodies import is_step_input
-from veupathdb.testing.wire.idmap import DATASETS, IdMap, segments
+from veupathdb.testing.wire.idmap import IdMap, segments
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import (
-    STEPS,
-    STRATEGIES,
     Cassette,
     CassetteHeader,
     Exchange,
@@ -41,7 +38,6 @@ from veupathdb.testing.wire.store import WireStore
 _IDENTITY = "identity"
 _KEYED = "keyed"
 _UNROUTED = "none"
-_LIST = "GET /users/{u}/strategies"
 _NEVER_COMPARED = "cachePreviouslyExisted"
 _META = "meta"
 _FOREVER = 4102444800
@@ -49,21 +45,6 @@ _MISS_STATUS = 418
 _OK = 200
 _MISS_HEADER = "X-Bench-Miss"
 _HALTED = "halted"
-_ACCOUNT_COPIED = frozenset(
-    {
-        "createdTime",
-        "lastModified",
-        "lastRunTime",
-        "lastViewed",
-        "signature",
-        "author",
-        "organization",
-    }
-)
-_STEP_KEYS = frozenset({"id", "stepId", "rootStepId"})
-_STRATEGY_KEY = "strategyId"
-_STEPS_KEY = "steps"
-_PARAMETERS_KEY = "parameters"
 
 _REASONS = 8
 _STATE = "state"
@@ -76,14 +57,6 @@ _RACED = (
     "first-run-and-navigation-with-the-model-f8-branch-ccfacee7"
 )
 RACE = frozenset({(_RACED, 82)})
-_ACCOUNT_LISTINGS = frozenset({f"GET {PERMISSIONS}", f"GET {STUDIES}"})
-_CREATED: Mapping[str, str] = MappingProxyType(
-    {
-        "POST /users/{u}/steps": STEPS,
-        "POST /users/{u}/strategies": STRATEGIES,
-        "POST /users/{u}/datasets": DATASETS,
-    }
-)
 
 
 class HandlerTally(BaseModel):
@@ -168,14 +141,6 @@ class ConformReport(BaseModel):
         return [*head, *body, verdict]
 
 
-def _parsed(body: bytes) -> JSONValue | None:
-    try:
-        parsed: JSONValue = json.loads(body)
-    except ValueError:
-        return None
-    return parsed
-
-
 def _compared(key: str, item: JSONValue) -> JSONValue:
     match item:
         case dict() if key == _META:
@@ -190,52 +155,6 @@ def _report_body(value: JSONValue | None) -> JSONValue | None:
     match value:
         case dict():
             return {key: _compared(key, item) for key, item in value.items()}
-        case _:
-            return value
-
-
-def _minted(ids: IdMap, kind: str, value: JSONValue) -> JSONValue:
-    match value:
-        case bool():
-            return value
-        case int():
-            return int(ids.minted(kind, str(value)))
-        case str():
-            return ids.minted(kind, value)
-        case _:
-            return value
-
-
-def _parameter(ids: IdMap, name: str, value: JSONValue) -> JSONValue:
-    kind = STEPS if is_step_input(name) else DATASETS
-    return _minted(ids, kind, value)
-
-
-def _field(ids: IdMap, key: str, item: JSONValue) -> JSONValue:
-    if key in _ACCOUNT_COPIED:
-        return field_shape(item)
-    if key in _STEP_KEYS:
-        return _minted(ids, STEPS, item)
-    if key == _STRATEGY_KEY:
-        return _minted(ids, STRATEGIES, item)
-    match item:
-        case dict() if key == _STEPS_KEY:
-            return {
-                ids.minted(STEPS, name): _derived(ids, one)
-                for name, one in item.items()
-            }
-        case dict() if key == _PARAMETERS_KEY:
-            return {name: _parameter(ids, name, one) for name, one in item.items()}
-        case _:
-            return _derived(ids, item)
-
-
-def _derived(ids: IdMap, value: JSONValue | None) -> JSONValue | None:
-    match value:
-        case dict():
-            return {key: _field(ids, key, item) for key, item in value.items()}
-        case list():
-            return [_derived(ids, item) for item in value]
         case _:
             return value
 
@@ -273,49 +192,10 @@ def _deploy(
 
 
 def _keyed_same(mine: bytes, theirs: bytes) -> bool:
-    ours, held = _parsed(mine), _parsed(theirs)
+    ours, held = parsed(mine), parsed(theirs)
     if ours is None or held is None:
         return mine == theirs
     return _canonical(ours) == _canonical(held)
-
-
-def _created_item(ids: IdMap, item: JSONValue) -> bool:
-    match item:
-        case {"strategyId": int() | str() as held}:
-            return ids.knows(STRATEGIES, str(held))
-        case _:
-            return False
-
-
-def _created(ids: IdMap, value: JSONValue | None) -> JSONValue | None:
-    match value:
-        case list():
-            return [item for item in value if _created_item(ids, item)]
-        case _:
-            return value
-
-
-def _minted_id(ids: IdMap, kind: str, value: JSONValue | None) -> JSONValue | None:
-    match value:
-        case dict() if "id" in value:
-            return {**value, "id": _minted(ids, _CREATED[kind], value["id"])}
-        case _:
-            return value
-
-
-def _state_same(kind: str, mine: bytes, theirs: bytes, ids: IdMap) -> bool:
-    if kind in _ACCOUNT_LISTINGS:
-        theirs = without_user_studies(kind.split(" ", 1)[1], theirs)
-    ours, held = _parsed(mine), _parsed(theirs)
-    if ours is None and held is None:
-        return mine == theirs
-    if kind == _LIST:
-        held = _created(ids, held)
-    if kind in _CREATED:
-        return _minted_id(IdMap(FAKE_USER_ID), kind, ours) == _minted_id(
-            ids, kind, held
-        )
-    return _derived(IdMap(FAKE_USER_ID), ours) == _derived(ids, held)
 
 
 def _difference(
@@ -333,13 +213,13 @@ def _difference(
         case "keyed":
             same = _keyed_same(mine, theirs)
         case "computed":
-            same = _report_body(_parsed(mine)) == _report_body(_parsed(theirs))
+            same = _report_body(parsed(mine)) == _report_body(parsed(theirs))
         case "state":
-            same = _state_same(kind, mine, theirs, ids)
+            same = state_same(kind, mine, theirs, ids)
         case _ if exchange.method != "GET" or exchange.status != _OK:
             same = True
         case _:
-            same = field_shape(_parsed(mine)) == field_shape(_parsed(theirs))
+            same = field_shape(parsed(mine)) == field_shape(parsed(theirs))
     return None if same else "body"
 
 
@@ -493,7 +373,7 @@ class _Run:
         if exchange.status != _OK:
             return
         self.addon.feed(case, sent)
-        match _parsed(theirs) if kind in _CREATED else None:
+        match parsed(theirs) if kind in CREATED else None:
             case {"id": int() | str() as made}:
                 self.unfed.add(str(made))
             case _:
@@ -528,7 +408,7 @@ class _Run:
         )
 
     def _elsewhere(self, header: CassetteHeader, family: str, kind: str) -> bool:
-        if family not in _SITE_CONTENT and kind not in _ACCOUNT_LISTINGS:
+        if family not in _SITE_CONTENT and kind not in ACCOUNT_LISTINGS:
             return False
         built = header.builds.get(self.host)
         return built not in {None, self.snapshot.manifest.build} or (

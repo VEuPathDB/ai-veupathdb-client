@@ -27,6 +27,7 @@ from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode
 from veupathdb.testing.wire.key import FAKE_USER_ID
+from veupathdb.testing.wire.models import Exchange
 
 RECORDED: JSONObject = json.loads(
     (Path(__file__).parent / "state_recorded.json").read_text()
@@ -1173,3 +1174,50 @@ def test_an_empty_strategy_patch_keeps_the_list_order(snapshot: Snapshot) -> Non
     _send(snapshot, case, "PATCH", f"{STRATEGIES}/{first}", {})
 
     assert _listed_ids(snapshot, case) == [second, first]
+
+
+def _seeds(snapshot: Snapshot) -> list[Exchange]:
+    return [
+        e
+        for e in snapshot.state
+        if (e.method == "POST" and e.path == STEPS and e.status == 200)
+        and b"0044217" in e.request_bytes()
+    ]
+
+
+def test_a_write_seed_that_is_not_recorded_is_a_miss(snapshot: Snapshot) -> None:
+    (created,) = _seeds(snapshot)
+    case = CaseState("a")
+    assert state.apply_seed(created, case, snapshot) is None
+    made = _object(json.loads(snapshot.state.body(created) or b"{}"))["id"]
+    deleted = Exchange.model_validate(
+        {
+            **created.model_dump(),
+            "method": "DELETE",
+            "path": f"{STEPS}/{made}",
+            "body": None,
+            "status": 204,
+            "response": None,
+        }
+    )
+
+    missed = state.apply_seed(deleted, case, snapshot)
+
+    assert missed == Miss(reason="the seed is not in the snapshot's recordings")
+
+
+def test_a_seed_answered_with_another_body_is_a_miss(
+    snapshot: Snapshot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (created,) = _seeds(snapshot)
+
+    def other(request: AnswerRequest, case: CaseState, held: Snapshot) -> Answered:
+        return Answered(status=200, body=b'{"id": 1, "extra": true}')
+
+    monkeypatch.setattr(state, "answer", other)
+
+    missed = state.apply_seed(created, CaseState("a"), snapshot)
+
+    assert missed == Miss(
+        reason="the seed answered another body than POST /users/{u}/steps recorded"
+    )

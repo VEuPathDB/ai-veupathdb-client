@@ -333,7 +333,7 @@ def test_a_seed_the_state_family_cannot_apply_halts_the_case(
             "path": f"{USER}/strategies",
             "shape": "GET /users/{u}/strategies",
             "family": "state",
-            "reason": "no recorded strategy list",
+            "reason": "the seed is not in the snapshot's recordings",
         },
     }
     made = _send(addon, "GET", CATALOG, _token(addon, CASE))
