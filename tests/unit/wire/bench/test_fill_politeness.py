@@ -239,9 +239,20 @@ async def test_the_user_agent_ignores_an_overriding_setting(tmp_path: Path) -> N
     )
 
 
-async def test_five_throttles_in_a_row_on_a_site_stop_the_run(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("past_setup", "reason"),
+    [
+        (False, f"5 throttles in a row from {_SITES[0]}"),
+        (True, "5 answers in a row were 4xx"),
+    ],
+)
+async def test_five_throttles_in_a_row_on_a_site_stop_the_run(
+    tmp_path: Path, past_setup: bool, reason: str
+) -> None:
     clock = FakeClock(NIGHT)
     budget = budget_at(tmp_path, clock)
+    if past_setup:
+        budget.past_setup()
     answer, sent = _answers(
         *[httpx.Response(429, headers={"Retry-After": "0"}) for _ in range(9)]
     )
@@ -250,7 +261,7 @@ async def test_five_throttles_in_a_row_on_a_site_stop_the_run(tmp_path: Path) ->
         answered = await _get(budget, answer)
 
     assert (answered.status_code, len(sent)) == (429, 5)
-    assert budget.stopped == f"5 throttles in a row from {_SITES[0]}"
+    assert budget.stopped == reason
 
 
 async def test_a_retry_after_over_ten_minutes_stops_the_run(tmp_path: Path) -> None:
