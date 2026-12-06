@@ -204,7 +204,7 @@ class WireAddon:
         if mode == "record" and signer is None:
             msg = "a recording proxy signs each test in anew, so it takes a signer"
             raise ValueError(msg)
-        self.mode = mode
+        self.mode: WireMode = mode
         self._signer = signer
         self.store = store
         self.hosts = hosts

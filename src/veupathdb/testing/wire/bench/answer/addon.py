@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 from urllib.parse import urlsplit
 
 from mitmproxy import http
@@ -152,8 +153,12 @@ def _answered(answered: Answered, slow_count_seconds: float) -> Responded:
     )
 
 
-class AnswerAddon:
-    mode: Literal["answer"] = "answer"
+class _Answering(ABC):
+    halts: ClassVar[bool]
+
+    @property
+    @abstractmethod
+    def mode(self) -> Literal["answer", "judge"]: ...
 
     def __init__(
         self,
@@ -163,10 +168,8 @@ class AnswerAddon:
         oauth_url: str = DEFAULT_OAUTH_URL,
         slow_count_seconds: float = SLOW_COUNT_SECONDS,
         clock: Clock | None = None,
-        halting: bool = True,
     ) -> None:
         self.snapshot = snapshot
-        self.halting = halting
         self.slow_count_seconds = slow_count_seconds
         self.clock = clock or SystemClock()
         self._waits: dict[str, float] = {}
@@ -357,7 +360,7 @@ class AnswerAddon:
     def _in_case(self, request: AnswerRequest, case: _Case) -> Responded:
         name = case.state.case
         family = family_of(request)
-        if case.misses and self.halting:
+        if case.misses and self.halts:
             case.halted += 1
             return Responded(_refusal(self._miss(request, name, family, _HALTED)))
         if request.host != self.snapshot.manifest.host:
@@ -374,13 +377,26 @@ class AnswerAddon:
         case.answered[family] += 1
         return _answered(answered, self.slow_count_seconds)
 
-    def feed(self, case: str, request: AnswerRequest) -> None:
-        if self.halting:
-            message = "only a judging proxy is fed recorded answers"
-            raise ValueError(message)
-        computed.fed(request, self._cases[case].state)
-
     @staticmethod
     def _halt(case: _Case, miss: BenchMiss) -> Responded:
         case.misses.append(miss)
         return Responded(_refusal(miss))
+
+
+class AnswerAddon(_Answering):
+    halts = True
+
+    @property
+    def mode(self) -> Literal["answer"]:
+        return "answer"
+
+
+class JudgingAddon(_Answering):
+    halts = False
+
+    @property
+    def mode(self) -> Literal["judge"]:
+        return "judge"
+
+    def feed(self, case: str, request: AnswerRequest) -> None:
+        computed.fed(request, self._cases[case].state)

@@ -13,7 +13,11 @@ from pydantic import BaseModel, Field
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.addon import is_current_user
 from veupathdb.testing.wire.bench.answer import state
-from veupathdb.testing.wire.bench.answer.addon import AnswerAddon, BenchMiss
+from veupathdb.testing.wire.bench.answer.addon import (
+    AnswerAddon,
+    BenchMiss,
+    JudgingAddon,
+)
 from veupathdb.testing.wire.bench.answer.judged import (
     ACCOUNT_LISTINGS,
     CREATED,
@@ -228,8 +232,10 @@ class _Run:
         self.store = store
         self.snapshot = snapshot
         self.host = snapshot.manifest.host
-        self.judging = judging
-        self.addon = AnswerAddon(snapshot, frozenset({self.host}), halting=not judging)
+        hosts = frozenset({self.host})
+        self.addon: AnswerAddon | JudgingAddon = (
+            JudgingAddon(snapshot, hosts) if judging else AnswerAddon(snapshot, hosts)
+        )
         self.tallies: dict[str, FamilyTally] = {}
         self.elsewhere = 0
         self.missed = False
@@ -315,7 +321,7 @@ class _Run:
         if ours.status_code == _MISS_STATUS and _MISS_HEADER in ours.headers:
             self._missed(tally, where, ours)
             self.missed = True
-            if self.judging:
+            if not self.addon.halts:
                 self._fed(header.cassette, kind, sent, exchange, theirs)
             return
         if self.missed:
@@ -370,9 +376,11 @@ class _Run:
         exchange: Exchange,
         theirs: bytes,
     ) -> None:
-        if exchange.status != _OK:
-            return
-        self.addon.feed(case, sent)
+        match self.addon:
+            case JudgingAddon() if exchange.status == _OK:
+                self.addon.feed(case, sent)
+            case _:
+                return
         match parsed(theirs) if kind in CREATED else None:
             case {"id": int() | str() as made}:
                 self.unfed.add(str(made))

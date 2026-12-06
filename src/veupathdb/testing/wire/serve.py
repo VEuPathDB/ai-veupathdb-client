@@ -3,16 +3,27 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast, get_args
 
 from mitmproxy import http, options
 from mitmproxy.proxy.server_hooks import ServerConnectionHookData
 from mitmproxy.tools.dump import DumpMaster
 
+ServedMode = Literal["replay", "record", "answer"]
+_SERVED: tuple[ServedMode, ...] = get_args(ServedMode)
+
+
+def served(mode: str) -> ServedMode:
+    for one in _SERVED:
+        if one == mode:
+            return one
+    message = f"a {mode} proxy is never served"
+    raise ValueError(message)
+
 
 class ProxyAddon(Protocol):
     @property
-    def mode(self) -> str: ...
+    def mode(self) -> ServedMode: ...
 
     def request(self, flow: http.HTTPFlow) -> None: ...
 
@@ -32,7 +43,7 @@ def proxy_master(
     confdir: Path,
     upstream: str | None = None,
 ) -> DumpMaster:
-    offline = addon.mode != "record"
+    offline = served(addon.mode) != "record"
     opts = options.Options(listen_host=host, listen_port=port, confdir=str(confdir))
     if upstream is not None:
         if offline:

@@ -17,10 +17,10 @@ from veupathdb.json_types import JSONObject
 from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.__main__ import main
 from veupathdb.testing.wire.bench import conform as conform_module
-from veupathdb.testing.wire.bench.answer.addon import AnswerAddon
-from veupathdb.testing.wire.bench.answer.model import AnswerRequest
+from veupathdb.testing.wire.bench.answer.addon import AnswerAddon, JudgingAddon
 from veupathdb.testing.wire.bench.conform import FamilyTally, conform
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
+from veupathdb.testing.wire.serve import served
 from veupathdb.testing.wire.signing import CASE_CLAIM
 
 CATALOG = f"{SERVICE}/record-types/transcript/searches"
@@ -503,11 +503,6 @@ def test_a_judging_run_judges_the_exchanges_after_a_miss(tmp_path: Path) -> None
     ] == [("computed", 1, 1, 0, 1), ("keyed", 1, 1, 0, 1), ("none", 1, 0, 1, 0)]
 
 
-def test_the_served_proxy_halts_after_a_miss(tmp_path: Path) -> None:
-    with Snapshot(_snapshot(tmp_path)) as snapshot:
-        assert AnswerAddon(snapshot, frozenset({PLASMO})).halting
-
-
 def test_state_is_reported_per_handler_with_the_unjudged_named(
     tmp_path: Path,
 ) -> None:
@@ -737,15 +732,20 @@ def test_an_exchange_naming_a_missed_create_is_not_judged(tmp_path: Path) -> Non
     assert (state.sent, state.miss, state.unfed, state.differs) == (2, 1, 1, 0)
 
 
-def test_a_serving_proxy_is_never_fed(tmp_path: Path) -> None:
+def test_a_judging_addon_is_never_served(tmp_path: Path) -> None:
     with Snapshot(_snapshot(tmp_path)) as snapshot:
-        addon = AnswerAddon(snapshot, frozenset({PLASMO}))
-        sent = AnswerRequest(
-            host=PLASMO, method="GET", path=CATALOG, query=(), body=b""
-        )
+        judging = JudgingAddon(snapshot, frozenset({PLASMO}))
 
-        with pytest.raises(ValueError, match="only a judging proxy"):
-            addon.feed("t/one", sent)
+        with pytest.raises(ValueError, match="a judge proxy is never served"):
+            served(judging.mode)
+
+
+def test_every_serving_mode_is_served() -> None:
+    assert [served(mode) for mode in ("replay", "record", "answer")] == [
+        "replay",
+        "record",
+        "answer",
+    ]
 
 
 def test_the_eda_listings_are_judged_without_user_studies(tmp_path: Path) -> None:
