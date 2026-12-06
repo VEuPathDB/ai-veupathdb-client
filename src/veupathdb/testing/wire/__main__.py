@@ -17,7 +17,7 @@ from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.bench.answer.addon import SLOW_COUNT_SECONDS, AnswerAddon
 from veupathdb.testing.wire.bench.clock import SystemClock
-from veupathdb.testing.wire.bench.conform import RACES, conform
+from veupathdb.testing.wire.bench.conform import RACES, ConformReport, conform
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import (
     Account,
@@ -60,6 +60,18 @@ def _conform_parser(
     conforming.add_argument("--judging", action="store_true")
     conforming.add_argument("--races", type=Path)
     conforming.add_argument("--require-judged", action="store_true")
+    conforming.add_argument("--report-out", type=Path, default=None)
+
+
+def _snapshot_parser(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    snapshotting = commands.add_parser("bench-snapshot")
+    snapshotting.add_argument("--wire", type=Path, action="append", required=True)
+    snapshotting.add_argument("--site", required=True)
+    snapshotting.add_argument("--out", type=Path, required=True)
+    snapshotting.add_argument("--assume-build", type=int, default=None)
+    snapshotting.add_argument("--admit-from", type=Path, default=None)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -104,11 +116,7 @@ def _parser() -> argparse.ArgumentParser:
     planning.add_argument("--wire", type=Path)
     planning.add_argument("--catalog", type=Path)
     planning.add_argument("--organism", action="append", default=None)
-    snapshotting = commands.add_parser("bench-snapshot")
-    snapshotting.add_argument("--wire", type=Path, action="append", required=True)
-    snapshotting.add_argument("--site", required=True)
-    snapshotting.add_argument("--out", type=Path, required=True)
-    snapshotting.add_argument("--assume-build", type=int, default=None)
+    _snapshot_parser(commands)
     filling = commands.add_parser("bench-fill")
     filling.add_argument("--plan", type=Path, required=True)
     filling.add_argument("--out", type=Path, required=True)
@@ -154,10 +162,22 @@ def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore
             yield facts
 
 
+def _admitted(args: argparse.Namespace) -> list[str]:
+    if args.admit_from is None:
+        return []
+    shown = ConformReport.model_validate_json(args.admit_from.read_bytes())
+    if shown.host != args.site:
+        message = f"the conform report at {args.admit_from} is for {shown.host}"
+        raise SystemExit(message)
+    return shown.admissible()
+
+
 def _snapshot(args: argparse.Namespace) -> None:
     stores = [WireStore(wire) for wire in args.wire]
     try:
-        manifest = write_snapshot(stores, args.site, args.out, args.assume_build)
+        manifest = write_snapshot(
+            stores, args.site, args.out, args.assume_build, _admitted(args)
+        )
     except ValueError as error:
         raise SystemExit(str(error)) from error
     sys.stdout.write(
@@ -175,6 +195,8 @@ def _conform(args: argparse.Namespace) -> int:
             if args.races is None
             else RACES.validate_json(args.races.read_bytes()),
         )
+    if args.report_out is not None:
+        args.report_out.write_text(report.model_dump_json(indent=2) + "\n")
     for line in report.lines():
         sys.stdout.write(f"{line}\n")
     return 1 if report.failed(require_judged=args.require_judged) else 0

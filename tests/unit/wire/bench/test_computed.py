@@ -34,15 +34,28 @@ GENE_TYPE = "GenesByGeneType"
 LENGTH = "transcript_length"
 
 
-@pytest.fixture
-def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
+def _opened(tmp_path: Path, admitted: list[str]) -> Iterator[Snapshot]:
     write_snapshot(
-        [WireStore(tmp_path / "wire")], PLASMO, tmp_path / "snap", assume_build=72
+        [WireStore(tmp_path / "wire")],
+        PLASMO,
+        tmp_path / "snap",
+        assume_build=72,
+        admitted=admitted,
     )
     with Snapshot(tmp_path / "snap") as opened:
         opened.facts.close()
         opened.facts = FactStore.open(tmp_path / "snap" / FACTS)
         yield opened
+
+
+@pytest.fixture
+def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
+    yield from _opened(tmp_path, [])
+
+
+@pytest.fixture
+def admitting(tmp_path: Path) -> Iterator[Snapshot]:
+    yield from _opened(tmp_path, ["tm_count"])
 
 
 class Trees(CaseState):
@@ -392,10 +405,10 @@ def test_an_attribute_not_shown_equal_to_standard_reports_is_a_miss(
     )
 
 
-def test_an_admitted_attribute_is_served_from_the_store(
-    snapshot: Snapshot, trees: Trees, monkeypatch: pytest.MonkeyPatch
+def test_an_attribute_the_snapshot_admits_is_served_from_the_store(
+    admitting: Snapshot, trees: Trees
 ) -> None:
-    monkeypatch.setattr(computed, "ADMITTED_ATTRIBUTES", frozenset({"tm_count"}))
+    snapshot = admitting
     _, union = _two_leaves(snapshot)
     trees.held[7] = union
     body: JSONObject = {

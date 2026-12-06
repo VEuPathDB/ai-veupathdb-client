@@ -8,7 +8,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 from mitmproxy import http
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.addon import is_current_user
@@ -28,9 +28,11 @@ from veupathdb.testing.wire.bench.answer.judged import (
 )
 from veupathdb.testing.wire.bench.answer.model import AnswerRequest
 from veupathdb.testing.wire.bench.answer.route import family_of
+from veupathdb.testing.wire.bench.facts import Missing
 from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot
+from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
 from veupathdb.testing.wire.idmap import IdMap, segments
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import (
@@ -54,6 +56,8 @@ _HALTED = "halted"
 
 _REASONS = 8
 _STATE = "state"
+_COMPUTED = "computed"
+_STANDARD = "/reports/standard"
 _APP = "GET /{p}/app"
 _DEPENDENT = "dependentParams"
 _BUNDLE = re.compile(rb"site-client\.bundle-([0-9a-f]+)\.js")
@@ -126,6 +130,14 @@ class FamilyTally(BaseModel):
         return shown
 
 
+class AttributeTally(BaseModel):
+    compared: int = 0
+    equal: int = 0
+
+    def line(self, name: str) -> str:
+        return f"attribute {name}: compared {self.compared}, equal {self.equal}"
+
+
 class ConformReport(BaseModel):
     snapshot: str
     host: str
@@ -134,6 +146,14 @@ class ConformReport(BaseModel):
     elsewhere: int
     families: list[FamilyTally]
     unjudged: list[str]
+    attributes: dict[str, AttributeTally] = Field(default_factory=dict)
+
+    def admissible(self) -> list[str]:
+        return sorted(
+            name
+            for name, tally in self.attributes.items()
+            if tally.compared and tally.equal == tally.compared
+        )
 
     def differs(self) -> bool:
         return any(tally.differs for tally in self.families)
@@ -150,6 +170,9 @@ class ConformReport(BaseModel):
         body = [line for tally in self.families for line in tally.lines()]
         body.append(
             f"state handlers never judged: {', '.join(self.unjudged) or 'none'}"
+        )
+        body.extend(
+            self.attributes[name].line(name) for name in sorted(self.attributes)
         )
         verdict = "differences found" if self.differs() else "no differences"
         return [*head, *body, verdict]
@@ -255,6 +278,7 @@ class _Run:
             JudgingAddon(snapshot, hosts) if judging else AnswerAddon(snapshot, hosts)
         )
         self.tallies: dict[str, FamilyTally] = {}
+        self.attributes: dict[str, AttributeTally] = {}
         self.elsewhere = 0
         self.missed = False
         self.unfed: set[str] = set()
@@ -326,6 +350,8 @@ class _Run:
         tally = self.tally(family)
         tally.sent += 1
         tally.handler(kind).sent += 1
+        if family == _COMPUTED and kind.endswith(_STANDARD) and exchange.status == _OK:
+            self._evidence(self._body(exchange))
         if self.unfed & set(segments(exchange.path)):
             tally.unfed += 1
             return
@@ -430,6 +456,24 @@ class _Run:
         inside = [d for d, (first, last) in self.windows.items() if first <= at <= last]
         return inside[0] if len(inside) == 1 else None
 
+    def _evidence(self, theirs: bytes) -> None:
+        try:
+            shown = ReportAnswer.model_validate_json(theirs)
+        except ValidationError:
+            return
+        facts = self.snapshot.facts
+        for record in shown.records:
+            i = facts.index.index_of(record.id.transcript)
+            if i is None:
+                continue
+            for name, value in record.attributes.items():
+                held = facts.attribute(i, name)
+                if isinstance(held, Missing):
+                    continue
+                tally = self.attributes.setdefault(name, AttributeTally())
+                tally.compared += 1
+                tally.equal += held == value
+
     def _body(self, exchange: Exchange) -> bytes:
         return (
             b""
@@ -491,4 +535,5 @@ def conform(
         elsewhere=run.elsewhere,
         families=[run.tallies[name] for name in sorted(run.tallies)],
         unjudged=sorted(state.SERVED - judged),
+        attributes=run.attributes,
     )

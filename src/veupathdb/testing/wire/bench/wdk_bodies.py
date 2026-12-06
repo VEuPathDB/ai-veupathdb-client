@@ -206,6 +206,7 @@ class ReportMeta(_Wdk):
 
 class ReportedRecord(_Wdk):
     id: Annotated[RecordId, BeforeValidator(_named_parts)]
+    attributes: dict[str, JSONValue] = Field(default_factory=dict)
 
 
 class ReportAnswer(_Wdk):

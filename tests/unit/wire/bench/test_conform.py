@@ -915,3 +915,96 @@ def test_the_conform_command_can_require_every_state_handler_judged(
         assert stopped.value.code == code
 
     assert "state handlers never judged: none" not in capsys.readouterr().out
+
+
+_PF = "Plasmodium falciparum 3D7"
+_TAXON_TABULAR = f"{SERVICE}/record-types/transcript/searches/GenesByTaxon/reports"
+
+
+def _attribute_wire(root: Path, second: str | None) -> WireStore:
+    store = WireStore(root)
+    wire = Recorder(store)
+    columns = ["gene_source_id", "source_id", "project_id", "organism", "tm_count"]
+    rows = [
+        ["PF3D7_0000001", "PF3D7_0000001.1", "PlasmoDB", _PF, "2"],
+        ["PF3D7_0000002", "PF3D7_0000002.1", "PlasmoDB", _PF, "N/A"],
+    ]
+    wire.add_raw(
+        "POST",
+        f"{_TAXON_TABULAR}/attributesTabular",
+        {
+            "searchConfig": {"parameters": {"organism": f'["{_PF}"]'}},
+            "reportConfig": {
+                "attributes": columns,
+                "includeHeader": True,
+                "attachmentType": "text",
+            },
+        },
+        "\n".join("\t".join(row) for row in [columns, *rows]).encode(),
+    )
+    body = _body(
+        [("PF3D7_0000001", "PF3D7_0000001.1"), ("PF3D7_0000002", "PF3D7_0000002.1")]
+    )
+    records = body["records"]
+    assert isinstance(records, list)
+    for record, value in zip(records, ["2", second], strict=True):
+        assert isinstance(record, dict)
+        record["attributes"] = {"primary_key": record["displayName"], "tm_count": value}
+    sent = {
+        "searchConfig": {"parameters": SIGNALP_VALUES},
+        "reportConfig": {
+            "attributes": ["primary_key", "tm_count"],
+            "pagination": {"offset": 0, "numRecords": 10},
+        },
+    }
+    wire.add("POST", REPORT, sent, body)
+    wire.cassette()
+    return store
+
+
+@pytest.mark.parametrize(("second", "admissible"), [(None, ["tm_count"]), ("N/A", [])])
+def test_conform_admits_an_attribute_its_standard_reports_show_equal(
+    tmp_path: Path, second: str | None, admissible: list[str]
+) -> None:
+    store = _attribute_wire(tmp_path / "recorded", second)
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+
+    with Snapshot(tmp_path / "snap") as snapshot:
+        report = conform(snapshot, store)
+
+    assert report.attributes["tm_count"].compared == 2
+    assert report.admissible() == admissible
+
+
+def test_a_snapshot_admits_what_a_conform_report_shows_equal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _attribute_wire(tmp_path / "recorded", None)
+    write_snapshot(
+        [WireStore(tmp_path / "recorded")], PLASMO, tmp_path / "first", assume_build=72
+    )
+    shown = tmp_path / "conform.json"
+    main(
+        [
+            "conform",
+            f"--snapshot={tmp_path / 'first'}",
+            f"--wire={tmp_path / 'recorded'}",
+            f"--report-out={shown}",
+        ]
+    )
+    main(
+        [
+            "bench-snapshot",
+            f"--wire={tmp_path / 'recorded'}",
+            f"--site={PLASMO}",
+            f"--out={tmp_path / 'admitting'}",
+            "--assume-build=72",
+            f"--admit-from={shown}",
+        ]
+    )
+    capsys.readouterr()
+
+    with Snapshot(tmp_path / "admitting") as snapshot:
+        assert snapshot.manifest.admitted == ["tm_count"]
+    with Snapshot(tmp_path / "first") as snapshot:
+        assert snapshot.manifest.admitted == []

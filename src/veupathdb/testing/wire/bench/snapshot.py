@@ -8,7 +8,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.from_recordings import (
@@ -48,6 +48,7 @@ class SnapshotManifest(BaseModel):
     inputs: list[SnapshotInput]
     keyed: int
     superseded: int
+    admitted: list[str] = Field(default_factory=list)
     sha: str
 
 
@@ -59,6 +60,7 @@ class _Sealed(BaseModel):
     inputs: list[SnapshotInput]
     keyed: int
     superseded: int
+    admitted: list[str]
     facts: str
     keyed_store: str
     state_store: str
@@ -323,7 +325,11 @@ def _unread(exchange: Exchange) -> bytes:
 
 
 def _build(
-    given: Sequence[WireStore], host: str, root: Path, assume: int | None
+    given: Sequence[WireStore],
+    host: str,
+    root: Path,
+    assume: int | None,
+    admitted: Sequence[str],
 ) -> SnapshotManifest:
     read = sorted(
         ((_input(store, host, assume), store) for store in given),
@@ -351,6 +357,7 @@ def _build(
         inputs=inputs,
         keyed=len(held),
         superseded=superseded,
+        admitted=sorted(set(admitted)),
         facts=facts_sha,
         keyed_store=store_sha(keyed),
         state_store=store_sha(state),
@@ -371,6 +378,7 @@ def write_snapshot(
     host: str,
     out: Path,
     assume_build: int | None = None,
+    admitted: Sequence[str] = (),
 ) -> SnapshotManifest:
     if out.exists():
         message = f"{out} already exists; a snapshot is written once"
@@ -378,7 +386,7 @@ def write_snapshot(
     out.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
     try:
-        manifest = _build(stores, host, scratch, assume_build)
+        manifest = _build(stores, host, scratch, assume_build, admitted)
     except BaseException:
         shutil.rmtree(scratch)
         raise

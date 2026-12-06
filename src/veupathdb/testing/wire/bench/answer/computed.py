@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -38,7 +39,6 @@ _SEARCH_REPORT = Shape(
 )
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
 _TRANSCRIPT_CLASS = "TranscriptRecordClasses.TranscriptRecordClass"
-ADMITTED_ATTRIBUTES: frozenset[str] = frozenset()
 _EVERY_RECORD = -1
 _CONTENT_TYPE = "application/json"
 _SET_COOKIES = ("wdk_check_auth",)
@@ -181,7 +181,7 @@ def _shown(
 
 
 def _attribute(
-    i: int, record: RecordId, name: str, facts: FactStore
+    i: int, record: RecordId, name: str, facts: FactStore, admitted: Collection[str]
 ) -> str | Missing | None:
     match name:
         case "primary_key" | "gene_source_id":
@@ -190,7 +190,7 @@ def _attribute(
             return record.transcript
         case "project_id":
             return record.project
-        case _ if name in ADMITTED_ATTRIBUTES:
+        case _ if name in admitted:
             return facts.attribute(i, name)
         case _:
             return Missing(
@@ -198,11 +198,13 @@ def _attribute(
             )
 
 
-def _record(i: int, names: list[str], facts: FactStore) -> _Record | Missing:
+def _record(
+    i: int, names: list[str], facts: FactStore, admitted: Collection[str]
+) -> _Record | Missing:
     record = facts.index.record(i)
     attributes: dict[str, str | None] = {}
     for name in names:
-        value = _attribute(i, record, name, facts)
+        value = _attribute(i, record, name, facts, admitted)
         if isinstance(value, Missing):
             return value
         attributes[name] = value
@@ -233,13 +235,15 @@ def _window(config: ReportConfig) -> _Window:
     return _Window(offset=window.offset, num_records=window.num_records)
 
 
-def _report(shown: _Shown, config: ReportConfig, facts: FactStore) -> _Report | Miss:
+def _report(
+    shown: _Shown, config: ReportConfig, facts: FactStore, admitted: Collection[str]
+) -> _Report | Miss:
     picked = _picked(shown, config)
     if isinstance(picked, Missing):
         return Miss(reason=picked.what)
     records: list[_Record] = []
     for i in picked:
-        record = _record(i, config.attributes, facts)
+        record = _record(i, config.attributes, facts, admitted)
         if isinstance(record, Missing):
             return Miss(reason=record.what)
         records.append(record)
@@ -260,7 +264,8 @@ def _report(shown: _Shown, config: ReportConfig, facts: FactStore) -> _Report | 
     )
 
 
-def _served(node: Node, sent: ReportRequest, facts: FactStore) -> Answered | Miss:
+def _served(node: Node, sent: ReportRequest, snapshot: Snapshot) -> Answered | Miss:
+    facts = snapshot.facts
     view = _representative(sent)
     if isinstance(view, Miss):
         return view
@@ -270,7 +275,7 @@ def _served(node: Node, sent: ReportRequest, facts: FactStore) -> Answered | Mis
     shown = _shown(node, answer, sent.report_config, facts, view=view)
     if isinstance(shown, Miss):
         return shown
-    report = _report(shown, sent.report_config, facts)
+    report = _report(shown, sent.report_config, facts, snapshot.manifest.admitted)
     if isinstance(report, Miss):
         return report
     return Answered(
@@ -301,7 +306,7 @@ def _searched(
         return _unread(error)
     if isinstance(node, Miss):
         return node
-    return _served(node, sent, snapshot.facts)
+    return _served(node, sent, snapshot)
 
 
 def _stepped(
@@ -315,7 +320,7 @@ def _stepped(
         sent = ReportRequest.model_validate_json(request.body)
     except ValidationError as error:
         return _unread(error)
-    served = _served(tree, sent, snapshot.facts)
+    served = _served(tree, sent, snapshot)
     if isinstance(served, Answered):
         case.reported(step_id)
     return served
