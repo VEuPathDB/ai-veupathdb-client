@@ -535,6 +535,8 @@ DEFAULT_FILTER = {
     [
         {"filters": [{"name": "gene_boolean_filter_array", "value": {}}]},
         {"filters": [{**DEFAULT_FILTER, "value": {"values": ["N"]}}]},
+        {"filters": [{**DEFAULT_FILTER, "value": {"values": ["Y", "N"]}}]},
+        {"filters": [{**DEFAULT_FILTER, "disabled": True}]},
         {"wdkWeight": 10},
         {"columnFilters": {"gene_product": {"value": "kinase"}}},
     ],
@@ -661,3 +663,41 @@ def test_a_step_read_before_its_search_path_still_makes_a_leaf(
     with _facts(tmp_path, store) as facts:
         assert facts.leaf(SIGNALP_LEAF.key) is not None
     assert recorded_trees(store, cassette, PLASMO) == {"7": SIGNALP_LEAF}
+
+
+def test_a_step_sent_the_default_filter_shares_the_unfiltered_leaf(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.add(
+        "POST",
+        f"{USER}/steps",
+        {
+            "searchName": SIGNALP,
+            "searchConfig": {"parameters": SIGNALP_VALUES, "filters": [DEFAULT_FILTER]},
+        },
+        {"id": 7},
+    )
+    wire.add(
+        "POST",
+        f"{USER}/steps/7/reports/standard",
+        {"reportConfig": WHOLE},
+        report(transcripts(3, 0), 3, 3),
+    )
+    wire.add(
+        "POST",
+        f"{SERVICE}/record-types/transcript/searches/{SIGNALP}/reports/standard",
+        {
+            "searchConfig": {"parameters": SIGNALP_VALUES},
+            "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
+        },
+        report([], 3, 3),
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        leaf = facts.leaf(leaf_key("transcript", SIGNALP, SIGNALP_VALUES))
+        assert leaf is not None
+        assert leaf.bits == FrozenBitMap([0, 1, 2])
+        assert leaf.counts == Counts(total=3, display=3)
