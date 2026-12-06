@@ -140,8 +140,6 @@ def _shown(
             display_view=counts.display,
             order=order,
         )
-    if answer.bits is None:
-        return Miss(reason="records of the answer for the view")
     if config.counts_only():
         return _Shown(
             total=counts.total,
@@ -150,6 +148,8 @@ def _shown(
             display_view=counts.display,
             order=order,
         )
+    if answer.bits is None:
+        return Miss(reason="records of the answer for the view")
     kept = _representatives(answer.bits, facts)
     if isinstance(kept, Missing):
         return Miss(reason=kept.what)

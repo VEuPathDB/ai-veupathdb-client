@@ -494,13 +494,40 @@ def test_a_view_page_without_lengths_is_a_miss(
     assert missed.reason.startswith(f"attribute {LENGTH} of ")
 
 
-def test_the_representative_view_of_a_count_only_answer_is_a_miss(
+def test_a_counts_only_view_of_a_count_only_leaf_reads_its_stored_counts(
     snapshot: Snapshot, trees: Trees
 ) -> None:
     key = _count_only(snapshot, SIGNALP, {}, Counts(total=3, display=2))
     trees.held[7] = LeafNode(key=key)
 
+    served = _served(computed.answer(_stepped(7, _representative(0)), CASE, snapshot))
+
+    assert served == {
+        "records": [],
+        "meta": _meta((3, 2, 2, 2, 0), ["primary_key"], {"offset": 0, "numRecords": 0}),
+    }
+
+
+def test_a_counts_only_view_of_a_combine_needs_its_records(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    key = _count_only(snapshot, SIGNALP, {}, Counts(total=3, display=2))
+    trees.held[7] = CombineNode(
+        op="UNION", left=LeafNode(key=key), right=LeafNode(key=key)
+    )
+
     missed = computed.answer(_stepped(7, _representative(0)), CASE, snapshot)
+
+    assert missed == Miss(reason=f"bits of leaf {key}")
+
+
+def test_a_view_page_of_a_count_only_leaf_is_a_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    key = _count_only(snapshot, SIGNALP, {}, Counts(total=3, display=2))
+    trees.held[7] = LeafNode(key=key)
+
+    missed = computed.answer(_stepped(7, _representative(1)), CASE, snapshot)
 
     assert missed == Miss(reason="records of the answer for the view")
 
