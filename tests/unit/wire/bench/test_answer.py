@@ -682,3 +682,30 @@ async def test_an_offline_proxy_refuses_every_upstream_connection(
     fence.server_connect(data)
 
     assert server.error == "a proxy in answer mode reaches no site"
+
+
+def test_a_definition_of_a_search_over_the_account_is_a_miss(
+    addon: AnswerAddon,
+) -> None:
+    _begun(addon, CASE)
+
+    made = _send(
+        addon, "GET", f"{CATALOG}/GenesByDESeqUserDataset", _token(addon, CASE)
+    )
+
+    missed = _miss(made)
+    assert isinstance(missed, dict)
+    assert missed["reason"] == (
+        "search GenesByDESeqUserDataset reads the account's basket or datasets"
+    )
+
+
+def test_the_eda_permissions_are_case_state(addon: AnswerAddon) -> None:
+    assert (
+        family_of(
+            AnswerRequest(
+                host=PLASMO, method="GET", path="/eda/permissions", query=(), body=b""
+            )
+        )
+        == "state"
+    )

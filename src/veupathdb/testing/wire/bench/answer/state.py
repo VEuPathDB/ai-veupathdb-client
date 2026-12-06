@@ -9,6 +9,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from pydantic.alias_generators import to_camel
 
 from veupathdb.json_types import JSONValue
+from veupathdb.testing.wire.bench.answer.account import (
+    PERMISSIONS,
+    STUDIES,
+    account_search,
+    without_user_studies,
+)
 from veupathdb.testing.wire.bench.answer.admission import admitted
 from veupathdb.testing.wire.bench.answer.model import (
     Answered,
@@ -213,6 +219,9 @@ def _create_step(call: _Call) -> Answered | Miss:
     sent = _parsed(_StepCreate, call)
     if isinstance(sent, Miss):
         return sent
+    scoped = account_search(sent.search_name)
+    if scoped is not None:
+        return Miss(reason=scoped)
     parameters = sent.search_config.parameters
     refused = recorded(call.snapshot).refusal(sent.search_name, parameters)
     if refused is not None:
@@ -448,6 +457,14 @@ def _duplicate(call: _Call) -> Answered | Miss:
     return call.answered(200, _DUPLICATED, compact(body))
 
 
+def _eda_listing(call: _Call) -> Answered | Miss:
+    template = call.request.shape().template
+    held = recorded(call.snapshot).template("GET", template, 200)
+    if held is None:
+        return Miss(reason=f"no recorded 200 of GET {template}")
+    return call.answered(200, template, without_user_studies(template, held.body))
+
+
 def _create_dataset(call: _Call) -> Answered | Miss:
     sent = _parsed(_DatasetCreate, call)
     if isinstance(sent, Miss):
@@ -473,6 +490,8 @@ _HANDLERS: Mapping[tuple[str, str], Callable[[_Call], Answered | Miss]] = (
             ("PUT", _STEP_TREE): _put_tree,
             ("POST", _DUPLICATED): _duplicate,
             ("POST", _DATASETS): _create_dataset,
+            ("GET", PERMISSIONS): _eda_listing,
+            ("GET", STUDIES): _eda_listing,
         }
     )
 )

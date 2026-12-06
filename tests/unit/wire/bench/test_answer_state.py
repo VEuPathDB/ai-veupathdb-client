@@ -7,7 +7,7 @@ from tests.unit.wire.bench._wire import PLASMO, SERVICE, USER, Recorder
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire import WireStore
-from veupathdb.testing.wire.bench.answer import computed, state
+from veupathdb.testing.wire.bench.answer import computed, keyed, state
 from veupathdb.testing.wire.bench.answer.admission import admitted
 from veupathdb.testing.wire.bench.answer.model import (
     DATASET_ID_BASE,
@@ -147,6 +147,21 @@ def _recorded_state(wire: Recorder) -> None:
     )
 
 
+PERMISSIONS: JSONObject = {
+    "perDataset": {
+        "DS_1": {"studyId": "STUDY_1", "isUserStudy": False, "isManager": False},
+        "EDAUD_2": {"studyId": "STUDY_2", "isUserStudy": True, "isManager": True},
+        "DS_3": {"studyId": "STUDY_3", "isUserStudy": False, "isManager": False},
+    }
+}
+STUDIES: JSONObject = {
+    "studies": [
+        {"id": "STUDY_1", "datasetId": "DS_1", "sourceType": "curated"},
+        {"id": "STUDY_2", "datasetId": "EDAUD_2", "sourceType": "user_submitted"},
+    ]
+}
+
+
 @pytest.fixture
 def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
     store = WireStore(tmp_path / "wire")
@@ -161,6 +176,11 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
         response={"searchData": {"urlSegment": LOCUS_TAG}},
     )
     _recorded_state(wire)
+    wire.add("GET", "/eda/permissions", response=PERMISSIONS)
+    wire.add("GET", "/eda/studies", response=STUDIES)
+    wire.add("GET", "/eda/studies/STUDY_9", response={"study": {"isUserStudy": True}})
+    wire.add("GET", "/eda/studies/STUDY_1", response={"study": {"isUserStudy": False}})
+    wire.add("POST", "/eda/studies/STUDY_2/entities/E/count", {}, {"count": 3})
     wire.cassette()
     write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
     with Snapshot(tmp_path / "snap") as opened:
@@ -810,3 +830,72 @@ def test_a_refusal_of_a_body_the_family_cannot_key_is_not_replayed(
         missed = _send(opened, CaseState("a"), "POST", STEPS, sent)
 
     assert "record type of search" in _missed(missed)
+
+
+def test_the_eda_permissions_hold_no_user_study(snapshot: Snapshot) -> None:
+    held = _json(_send(snapshot, CaseState("a"), "GET", "/eda/permissions"))
+
+    assert held == {
+        "perDataset": {
+            "DS_1": {"studyId": "STUDY_1", "isUserStudy": False, "isManager": False},
+            "DS_3": {"studyId": "STUDY_3", "isUserStudy": False, "isManager": False},
+        }
+    }
+
+
+def test_the_eda_study_list_holds_no_user_study(snapshot: Snapshot) -> None:
+    held = _json(_send(snapshot, CaseState("a"), "GET", "/eda/studies"))
+
+    assert held == {
+        "studies": [{"id": "STUDY_1", "datasetId": "DS_1", "sourceType": "curated"}]
+    }
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        "TranscriptRecordClasses_TranscriptRecordClassByRealtimeBasket",
+        "TranscriptRecordClasses_TranscriptRecordClassBySnapshotBasket",
+        "GenesByDESeqUserDataset",
+        "GenesByUserDatasetGeneList",
+    ],
+)
+def test_a_step_over_the_accounts_basket_or_datasets_is_a_miss(
+    snapshot: Snapshot, search: str
+) -> None:
+    missed = _send(
+        snapshot,
+        CaseState("a"),
+        "POST",
+        STEPS,
+        {"searchName": search, "searchConfig": {"parameters": {}}},
+    )
+
+    assert _missed(missed) == f"search {search} reads the account's basket or datasets"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "study"),
+    [
+        ("GET", "/eda/studies/STUDY_9", "STUDY_9"),
+        ("POST", "/eda/studies/STUDY_2/entities/E/count", "STUDY_2"),
+    ],
+)
+def test_a_read_of_a_user_study_is_a_miss(
+    snapshot: Snapshot, method: str, path: str, study: str
+) -> None:
+    request = AnswerRequest(host=PLASMO, method=method, path=path, query=(), body=b"{}")
+
+    missed = keyed.answer(request, CaseState("a"), snapshot)
+
+    assert missed == Miss(reason=f"study {study} belongs to the recorded account")
+
+
+def test_a_read_of_a_curated_study_is_answered(snapshot: Snapshot) -> None:
+    request = AnswerRequest(
+        host=PLASMO, method="GET", path="/eda/studies/STUDY_1", query=(), body=b""
+    )
+
+    held = _json(keyed.answer(request, CaseState("a"), snapshot))
+
+    assert held == {"study": {"isUserStudy": False}}

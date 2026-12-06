@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from veupathdb.testing.wire.bench.answer.account import account_search
 from veupathdb.testing.wire.bench.inventory import Shape, shape_of, slots_of
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.snapshot import Snapshot
@@ -198,6 +199,9 @@ class CaseState:
     def search_node(
         self, record_type: str, search: str, parameters: dict[str, str]
     ) -> SearchNode | Miss:
+        scoped = account_search(search)
+        if scoped is not None:
+            return Miss(reason=scoped)
         if search != GENE_BY_LOCUS_TAG:
             return search_node(record_type, search, parameters)
         if record_type != _TRANSCRIPT:
