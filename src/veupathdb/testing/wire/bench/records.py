@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 
 from pydantic import BaseModel
-from pyroaring import BitMap
+from pyroaring import AbstractBitMap
 
 
 class RecordId(BaseModel, frozen=True):
@@ -53,8 +53,8 @@ class RecordIndex:
     def record(self, i: int) -> RecordId:
         return self._records[i]
 
-    def genes(self, bits: BitMap) -> frozenset[str]:
+    def genes(self, bits: AbstractBitMap) -> frozenset[str]:
         return frozenset(self._records[i].gene for i in bits)
 
-    def counts(self, bits: BitMap) -> Counts:
+    def counts(self, bits: AbstractBitMap) -> Counts:
         return Counts(total=len(bits), display=len(self.genes(bits)))

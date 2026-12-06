@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from pyroaring import BitMap
+import pytest
+from pyroaring import BitMap, FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Relation
 from veupathdb.testing.wire.bench.records import Counts, RecordId
@@ -10,7 +11,7 @@ def _record(gene: str, transcript: str) -> RecordId:
     return RecordId(gene=gene, transcript=transcript, project="PlasmoDB")
 
 
-def _leaf(bits: BitMap | None, order: list[int] | None) -> Leaf:
+def _leaf(bits: FrozenBitMap | None, order: list[int] | None) -> Leaf:
     return Leaf(
         search="GenesByTaxon",
         parameters={"organism": '["Plasmodium falciparum 3D7"]'},
@@ -24,14 +25,14 @@ def _leaf(bits: BitMap | None, order: list[int] | None) -> Leaf:
 
 def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
     path = tmp_path / "facts.sqlite"
-    leaf = _leaf(BitMap([0, 1, 2]), [2, 0, 1])
+    leaf = _leaf(FrozenBitMap([0, 1, 2]), [2, 0, 1])
     with FactStore.open(path) as store:
         for gene, transcript in (("G1", "G1.1"), ("G1", "G1.2"), ("G2", "G2.1")):
             store.index.add(_record(gene, transcript))
         store.put_leaf("leaf-1", leaf)
         store.put_attribute(0, "organism", "Plasmodium falciparum 3D7")
         store.put_attribute(1, "product", None)
-        store.put_relation(0, 2, syntenic=True)
+        store.put_relations(0, [Relation(target=2, syntenic=True)])
         store.put_keyed("exchange-1", "ab" * 32)
         store.put_alias("PF3D7_OLD", "G1")
     with FactStore.open(path) as reopened:
@@ -69,7 +70,7 @@ def test_a_count_only_leaf_keeps_no_bits(tmp_path: Path) -> None:
 def test_an_empty_leaf_keeps_an_empty_bitmap(tmp_path: Path) -> None:
     path = tmp_path / "facts.sqlite"
     with FactStore.open(path) as store:
-        store.put_leaf("leaf-1", _leaf(BitMap(), []))
+        store.put_leaf("leaf-1", _leaf(FrozenBitMap(), []))
     with FactStore.open(path) as reopened:
         stored = reopened.leaf("leaf-1")
         assert stored is not None
@@ -87,15 +88,76 @@ def test_a_gene_read_with_no_orthologs_has_an_empty_relation(tmp_path: Path) -> 
     path = tmp_path / "facts.sqlite"
     with FactStore.open(path) as store:
         source = store.index.add(_record("G1", "G1.1"))
-        store.put_relation_read(source)
+        store.put_relations(source, [])
     with FactStore.open(path) as reopened:
         assert reopened.relation(source) == []
 
 
-def test_a_relation_read_twice_keeps_one_row_per_target(tmp_path: Path) -> None:
+class _FillStoppedError(Exception):
+    pass
+
+
+def test_a_relation_written_again_replaces_the_first(tmp_path: Path) -> None:
     with FactStore.open(tmp_path / "facts.sqlite") as store:
-        store.put_relation_read(0)
-        store.put_relation(0, 1, syntenic=False)
-        store.put_relation(0, 1, syntenic=False)
-        store.put_relation_read(0)
+        store.put_relations(0, [Relation(target=1, syntenic=False)])
+        store.put_relations(
+            0, [Relation(target=2, syntenic=True), Relation(target=3, syntenic=False)]
+        )
+        assert store.relation(0) == [
+            Relation(target=2, syntenic=True),
+            Relation(target=3, syntenic=False),
+        ]
+
+
+def _fill_one_relation_then_stop(path: Path) -> None:
+    with FactStore.open(path) as store:
+        store.put_relations(0, [Relation(target=1, syntenic=False)])
+        raise _FillStoppedError
+
+
+def _fill_commit_then_stop(path: Path) -> None:
+    with FactStore.open(path) as store:
+        source = store.index.add(_record("G1", "G1.1"))
+        store.put_relations(source, [Relation(target=1, syntenic=True)])
+        store.put_alias("PF3D7_OLD", "G1")
+        store.commit()
+        store.put_relations(1, [Relation(target=0, syntenic=True)])
+        store.put_alias("PF3D7_LATE", "G1")
+        raise _FillStoppedError
+
+
+def test_a_failed_fill_stores_no_relation(tmp_path: Path) -> None:
+    path = tmp_path / "facts.sqlite"
+    with pytest.raises(_FillStoppedError):
+        _fill_one_relation_then_stop(path)
+    with FactStore.open(path) as reopened:
+        assert reopened.relation(0) is None
+
+
+def test_committed_facts_outlive_a_failed_fill(tmp_path: Path) -> None:
+    path = tmp_path / "facts.sqlite"
+    with pytest.raises(_FillStoppedError):
+        _fill_commit_then_stop(path)
+    with FactStore.open(path) as reopened:
+        assert reopened.index.index_of("G1.1") == 0
+        assert reopened.relation(0) == [Relation(target=1, syntenic=True)]
+        assert reopened.alias("PF3D7_OLD") == "G1"
+        assert reopened.relation(1) is None
+        assert reopened.alias("PF3D7_LATE") is None
+
+
+def test_a_relation_write_that_fails_midway_stores_none(tmp_path: Path) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        store.put_relations(0, [Relation(target=1, syntenic=False)])
+        store.commit()
+        with pytest.raises(OverflowError):
+            store.put_relations(
+                1,
+                [
+                    Relation(target=1, syntenic=False),
+                    Relation(target=2**64, syntenic=False),
+                ],
+            )
+        store.commit()
+        assert store.relation(1) is None
         assert store.relation(0) == [Relation(target=1, syntenic=False)]

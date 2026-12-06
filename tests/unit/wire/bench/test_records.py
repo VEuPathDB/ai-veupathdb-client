@@ -1,5 +1,5 @@
 import pytest
-from pyroaring import BitMap
+from pyroaring import BitMap, FrozenBitMap
 
 from veupathdb.testing.wire.bench.records import Counts, RecordId, RecordIndex
 
@@ -15,6 +15,7 @@ def test_a_two_transcript_gene_counts_once_in_genes() -> None:
     bits = BitMap([first, second])
     assert index.counts(bits) == Counts(total=2, display=1)
     assert index.genes(bits) == frozenset({"G1"})
+    assert index.counts(FrozenBitMap(bits)) == Counts(total=2, display=1)
 
 
 def test_add_is_idempotent() -> None:

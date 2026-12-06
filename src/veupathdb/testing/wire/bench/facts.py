@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
-from pyroaring import BitMap
+from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.records import Counts, RecordId, RecordIndex
 
@@ -71,7 +72,7 @@ class Leaf(BaseModel):
     parameters: dict[str, str]
     status: int
     counts: Counts
-    bits: BitMap | None
+    bits: FrozenBitMap | None
     order: list[int] | None
     ms: float
 
@@ -92,7 +93,7 @@ class _LeafRow(BaseModel, frozen=True):
             parameters=_PARAMETERS.validate_json(self.parameters),
             status=self.status,
             counts=Counts(total=self.total, display=self.display),
-            bits=None if self.bits is None else BitMap.deserialize(self.bits),
+            bits=None if self.bits is None else FrozenBitMap.deserialize(self.bits),
             order=None
             if self.record_order is None
             else _ORDER.validate_json(self.record_order),
@@ -118,6 +119,9 @@ class FactStore:
         db.executescript(_SCHEMA)
         return cls(db)
 
+    def commit(self) -> None:
+        self._db.commit()
+
     def close(self) -> None:
         self._db.commit()
         self._db.close()
@@ -131,7 +135,11 @@ class FactStore:
         error: BaseException | None,
         trace: TracebackType | None,
     ) -> None:
-        self.close()
+        if error is None:
+            self.close()
+            return
+        self._db.rollback()
+        self._db.close()
 
     def _put_record(self, i: int, record: RecordId) -> None:
         self._db.execute(
@@ -181,20 +189,25 @@ class FactStore:
         value: str | None = row[0]
         return value
 
-    def put_relation_read(self, source: int) -> None:
-        self._db.execute(
-            "INSERT OR IGNORE INTO relations (source, target, syntenic)"
-            " VALUES (?, ?, 0)",
-            (source, _NO_TARGET),
-        )
-
-    def put_relation(self, source: int, target: int, *, syntenic: bool) -> None:
-        self.put_relation_read(source)
-        self._db.execute(
-            "INSERT OR REPLACE INTO relations (source, target, syntenic)"
-            " VALUES (?, ?, ?)",
-            (source, target, syntenic),
-        )
+    def put_relations(self, source: int, relations: Sequence[Relation]) -> None:
+        rows = [(source, _NO_TARGET, False)] + [
+            (source, relation.target, relation.syntenic) for relation in relations
+        ]
+        if not self._db.in_transaction:
+            self._db.execute("BEGIN")
+        self._db.execute("SAVEPOINT relations")
+        try:
+            self._db.execute("DELETE FROM relations WHERE source = ?", (source,))
+            self._db.executemany(
+                "INSERT OR REPLACE INTO relations (source, target, syntenic)"
+                " VALUES (?, ?, ?)",
+                rows,
+            )
+        except BaseException:
+            self._db.execute("ROLLBACK TO relations")
+            raise
+        finally:
+            self._db.execute("RELEASE relations")
 
     def relation(self, source: int) -> list[Relation] | None:
         rows = self._db.execute(
