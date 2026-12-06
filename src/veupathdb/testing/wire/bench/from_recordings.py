@@ -23,6 +23,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     RecordRequest,
     ReportAnswer,
     ReportRequest,
+    SearchDefinition,
     SearchReportRequest,
     SentConfig,
     StepCreate,
@@ -33,13 +34,20 @@ from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk import WDKIdentifier, WDKStepTree
 
 _BOOLEAN = "boolean_question_"
+_TRANSCRIPT_BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
 _ORTHOLOGS = "GenesByOrthologs"
 _ORTHOLOGS_TABLE = "Orthologs"
 _GENE = "gene"
 _SUCCESS = range(200, 300)
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
+_DEFINITION = "/record-types/{rt}/searches/{s}"
+_TREE_WRITES = (
+    Shape(method="POST", template="/users/{u}/strategies"),
+    Shape(method="PATCH", template="/users/{u}/strategies/{id}"),
+    Shape(method="PUT", template="/users/{u}/strategies/{id}/step-tree"),
+)
 
-StepKind = Literal["leaf", "combine", "orthologs"]
+StepKind = Literal["leaf", "combine", "orthologs", "transform"]
 
 
 class _Call(BaseModel, frozen=True):
@@ -118,6 +126,36 @@ def _input(node: WDKStepTree | None) -> int | None:
     return None if node is None else node.step_id
 
 
+def _taking_a_step(store: WireStore, seen: list[_Seen]) -> set[str]:
+    return {
+        one.slots["{s}"]
+        for one in seen
+        if one.shape.template == _DEFINITION
+        and SearchDefinition.model_validate_json(
+            _response(store, one.exchange)
+        ).takes_a_step()
+    }
+
+
+def _fed(node: WDKStepTree) -> Iterator[int]:
+    if node.primary_input is not None:
+        yield node.step_id
+    for child in (node.primary_input, node.secondary_input):
+        if child is not None:
+            yield from _fed(child)
+
+
+def _fed_steps(seen: list[_Seen]) -> set[int]:
+    fed: set[int] = set()
+    for one in seen:
+        if one.shape not in _TREE_WRITES:
+            continue
+        tree = StepTreeWrite.model_validate_json(one.exchange.request_bytes()).step_tree
+        if tree is not None:
+            fed.update(_fed(tree))
+    return fed
+
+
 class _Steps:
     def __init__(self, store: WireStore, seen: list[_Seen]) -> None:
         self._store = store
@@ -125,6 +163,8 @@ class _Steps:
         self._inputs: dict[int, tuple[int | None, int | None]] = {}
         self._unsettled: set[int] = set()
         self._record_types = _record_types(seen)
+        self._taking_a_step = _taking_a_step(store, seen)
+        self._fed = _fed_steps(seen)
 
     def see(self, seen: _Seen) -> None:
         body = seen.exchange.request_bytes()
@@ -139,11 +179,7 @@ class _Steps:
                 )
             case Shape(method="PUT", template="/users/{u}/steps/{id}/search-config"):
                 self._edit(int(seen.slots["{id}"]), body)
-            case (
-                Shape(method="POST", template="/users/{u}/strategies")
-                | Shape(method="PATCH", template="/users/{u}/strategies/{id}")
-                | Shape(method="PUT", template="/users/{u}/strategies/{id}/step-tree")
-            ):
+            case shape if shape in _TREE_WRITES:
                 tree = StepTreeWrite.model_validate_json(body).step_tree
                 if tree is not None:
                     self._settle(tree)
@@ -181,17 +217,20 @@ class _Steps:
             record_type=record_type, search=spec.search, parameters=spec.parameters
         )
 
-    def steps(self) -> list[int]:
-        return list(self._specs)
-
     def kind(self, step: int) -> StepKind | None:
         spec = self._specs.get(step)
         if spec is None:
             return None
-        if spec.search.startswith(_BOOLEAN):
+        if spec.search == _TRANSCRIPT_BOOLEAN:
             return "combine"
         if spec.search == _ORTHOLOGS:
             return "orthologs"
+        if (
+            spec.search.startswith(_BOOLEAN)
+            or spec.search in self._taking_a_step
+            or step in self._fed
+        ):
+            return "transform"
         return "leaf"
 
     def tree(self, step: int) -> Node | Missing:
@@ -205,6 +244,8 @@ class _Steps:
                 return self._combine(step, spec)
             case "orthologs":
                 return self._orthologs(step, spec)
+            case "transform":
+                return Missing(what=f"transform search {spec.search}")
             case _:
                 return self._leaf(spec)
 
@@ -266,7 +307,7 @@ def _read(
 def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> bool:
     body = seen.exchange.request_bytes()
     match seen.shape:
-        case Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard"):
+        case shape if shape == _STEP_REPORT:
             answer = ReportAnswer.model_validate_json(_response(store, seen.exchange))
             request = ReportRequest.model_validate_json(body)
             call = steps.call(int(seen.slots["{id}"]))
@@ -305,21 +346,6 @@ def facts_from_wire(store: WireStore, site_host: str, out: Path) -> None:
                 if _stored(store, facts, steps, one):
                     facts.put_keyed(one.exchange.key(), _sha(one.exchange))
                     facts.commit()
-
-
-def recorded_trees(
-    store: WireStore, cassette: Cassette, site_host: str
-) -> dict[str, Node]:
-    seen = list(_seen(cassette, site_host))
-    steps = _Steps(store, seen)
-    for one in seen:
-        steps.see(one)
-    trees: dict[str, Node] = {}
-    for step in steps.steps():
-        tree = steps.tree(step)
-        if not isinstance(tree, Missing):
-            trees[str(step)] = tree
-    return trees
 
 
 def _answer(store: WireStore, exchange: Exchange) -> ReportAnswer | Missing:

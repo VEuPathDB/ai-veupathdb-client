@@ -12,6 +12,7 @@ from tests.unit.wire.bench._wire import (
     TM,
     TM_VALUES,
     TOXO,
+    TREE,
     USER,
     WHOLE,
     Recorder,
@@ -21,14 +22,15 @@ from tests.unit.wire.bench._wire import (
 )
 
 from veupathdb.testing.wire import Exchange, WireStore
-from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Relation
+from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Relation
 from veupathdb.testing.wire.bench.from_recordings import (
+    StepReport,
     facts_from_wire,
-    recorded_trees,
+    recorded_reports,
 )
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts
-from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode, OrthologNode
+from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode, Node, OrthologNode
 
 
 def _facts(tmp_path: Path, store: WireStore, host: str = PLASMO) -> FactStore:
@@ -346,31 +348,52 @@ def test_another_site_is_ignored(tmp_path: Path, store: WireStore) -> None:
 
 SIGNALP_LEAF = LeafNode(key=leaf_key("transcript", SIGNALP, SIGNALP_VALUES))
 TM_LEAF = LeafNode(key=leaf_key("transcript", TM, TM_VALUES))
+COUNT_READ = {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}}
+
+
+def _reports(store: WireStore, wire: Recorder, *steps: int) -> list[StepReport]:
+    for step in steps:
+        wire.add(
+            "POST",
+            f"{USER}/steps/{step}/reports/standard",
+            COUNT_READ,
+            report([], 1, 1),
+        )
+    return recorded_reports(store, wire.cassette(), PLASMO)
+
+
+def _trees(store: WireStore, wire: Recorder, *steps: int) -> list[Node | Missing]:
+    return [one.tree for one in _reports(store, wire, *steps)]
 
 
 def test_a_strategy_tree_makes_a_combine_node(store: WireStore) -> None:
     wire = combine_cassette(store, "MINUS")
-    wire.add(
-        "POST",
-        f"{USER}/strategies",
-        {
-            "name": "s",
-            "isPublic": False,
-            "isSaved": False,
-            "stepTree": {
-                "stepId": 3,
-                "primaryInput": {"stepId": 1},
-                "secondaryInput": {"stepId": 2},
-            },
-        },
-        {"id": 50},
-    )
+    wire.add("POST", f"{USER}/strategies", TREE, {"id": 50})
 
-    assert recorded_trees(store, wire.cassette(), PLASMO) == {
-        "1": SIGNALP_LEAF,
-        "2": TM_LEAF,
-        "3": CombineNode(op="MINUS", left=SIGNALP_LEAF, right=TM_LEAF),
-    }
+    assert _trees(store, wire, 1, 2, 3) == [
+        SIGNALP_LEAF,
+        TM_LEAF,
+        CombineNode(op="MINUS", left=SIGNALP_LEAF, right=TM_LEAF),
+    ]
+
+
+def test_a_left_only_combine_is_read(store: WireStore) -> None:
+    wire = combine_cassette(store, "LONLY")
+    wire.add("POST", f"{USER}/strategies", TREE, {"id": 50})
+
+    assert _trees(store, wire, 3) == [
+        CombineNode(op="LONLY", left=SIGNALP_LEAF, right=TM_LEAF)
+    ]
+
+
+def test_an_operator_wdk_parses_by_another_spelling_is_refused(
+    store: WireStore,
+) -> None:
+    wire = combine_cassette(store, "and")
+    wire.add("POST", f"{USER}/strategies", TREE, {"id": 50})
+
+    with pytest.raises(ValueError, match="bq_operator"):
+        _trees(store, wire, 3)
 
 
 def test_a_step_tree_write_makes_an_ortholog_node(store: WireStore) -> None:
@@ -393,36 +416,30 @@ def test_a_step_tree_write_makes_an_ortholog_node(store: WireStore) -> None:
         status=204,
     )
 
-    assert recorded_trees(store, wire.cassette(), PLASMO)["4"] == OrthologNode(
-        input=SIGNALP_LEAF,
-        organisms=frozenset({"Plasmodium vivax P01", "Plasmodium knowlesi strain H"}),
-        syntenic=True,
-    )
+    assert _trees(store, wire, 4) == [
+        OrthologNode(
+            input=SIGNALP_LEAF,
+            organisms=frozenset(
+                {"Plasmodium vivax P01", "Plasmodium knowlesi strain H"}
+            ),
+            syntenic=True,
+        )
+    ]
 
 
-def test_a_combine_whose_inputs_are_never_set_is_left_out(store: WireStore) -> None:
+def test_a_combine_whose_inputs_are_never_set_is_missing(store: WireStore) -> None:
     wire = combine_cassette(store, "UNION")
 
-    assert recorded_trees(store, wire.cassette(), PLASMO) == {
-        "1": SIGNALP_LEAF,
-        "2": TM_LEAF,
-    }
+    assert _trees(store, wire, 1, 2, 3) == [
+        SIGNALP_LEAF,
+        TM_LEAF,
+        Missing(what="inputs of step 3 are not set"),
+    ]
 
 
-def test_an_edited_step_and_the_tree_over_it_are_left_out(store: WireStore) -> None:
+def test_an_edited_step_and_the_tree_over_it_are_missing(store: WireStore) -> None:
     wire = combine_cassette(store, "UNION")
-    wire.add(
-        "PATCH",
-        f"{USER}/strategies/50",
-        {
-            "stepTree": {
-                "stepId": 3,
-                "primaryInput": {"stepId": 1},
-                "secondaryInput": {"stepId": 2},
-            }
-        },
-        status=204,
-    )
+    wire.add("PATCH", f"{USER}/strategies/50", TREE, status=204)
     wire.add(
         "PUT",
         f"{USER}/steps/2/search-config",
@@ -430,10 +447,14 @@ def test_an_edited_step_and_the_tree_over_it_are_left_out(store: WireStore) -> N
         status=204,
     )
 
-    assert recorded_trees(store, wire.cassette(), PLASMO) == {"1": SIGNALP_LEAF}
+    assert _trees(store, wire, 1, 2, 3) == [
+        SIGNALP_LEAF,
+        Missing(what="step 2 edited in the cassette"),
+        Missing(what="step 2 edited in the cassette"),
+    ]
 
 
-def test_a_step_whose_inputs_change_is_left_out(store: WireStore) -> None:
+def test_a_step_whose_inputs_change_is_missing(store: WireStore) -> None:
     wire = combine_cassette(store, "UNION")
     for primary, secondary in ((1, 2), (2, 1)):
         wire.add(
@@ -449,15 +470,89 @@ def test_a_step_whose_inputs_change_is_left_out(store: WireStore) -> None:
             status=204,
         )
 
-    assert "3" not in recorded_trees(store, wire.cassette(), PLASMO)
+    assert _trees(store, wire, 3) == [Missing(what="step 3 edited in the cassette")]
 
 
-def test_trees_on_another_site_are_ignored(store: WireStore) -> None:
+def test_reports_on_another_site_are_ignored(store: WireStore) -> None:
     wire = Recorder(store, TOXO)
     wire.searched(SIGNALP)
     wire.step(1, SIGNALP, SIGNALP_VALUES)
 
-    assert recorded_trees(store, wire.cassette(), PLASMO) == {}
+    assert _reports(store, wire, 1) == []
+
+
+SPAN = "GenesBySpanLogic"
+
+
+def _span_definition(wire: Recorder) -> None:
+    wire.add(
+        "GET",
+        f"{SERVICE}/record-types/transcript/searches/{SPAN}",
+        response={
+            "searchData": {
+                "urlSegment": SPAN,
+                "parameters": [
+                    {"name": "span_a", "type": "input-step"},
+                    {"name": "span_b", "type": "input-step"},
+                    {"name": "span_operation", "type": "single-pick-vocabulary"},
+                ],
+            }
+        },
+    )
+
+
+SPAN_VALUES = {"span_a": "", "span_b": "", "span_operation": "overlap"}
+
+
+def test_a_step_of_a_search_with_an_input_step_is_an_unknown_transform(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _span_definition(wire)
+    wire.step(5, SPAN, SPAN_VALUES)
+
+    reports = _reports(store, wire, 5)
+    assert [(one.kind, one.tree) for one in reports] == [
+        ("transform", Missing(what=f"transform search {SPAN}"))
+    ]
+    with _facts(tmp_path, store) as facts:
+        assert facts.leaf(leaf_key("transcript", SPAN, SPAN_VALUES)) is None
+
+
+def test_a_step_fed_by_another_step_is_an_unknown_transform(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.searched(SPAN)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    wire.step(5, SPAN, SPAN_VALUES)
+    wire.add(
+        "PUT",
+        f"{USER}/strategies/50/step-tree",
+        {"stepTree": {"stepId": 5, "primaryInput": {"stepId": 1}}},
+        status=204,
+    )
+
+    reports = _reports(store, wire, 5)
+    assert [(one.kind, one.tree) for one in reports] == [
+        ("transform", Missing(what=f"transform search {SPAN}"))
+    ]
+    with _facts(tmp_path, store) as facts:
+        assert facts.leaf(leaf_key("transcript", SPAN, SPAN_VALUES)) is None
+
+
+def test_a_boolean_of_another_record_class_is_an_unknown_transform(
+    store: WireStore,
+) -> None:
+    gene_boolean = "boolean_question_GeneRecordClasses_GeneRecordClass"
+    wire = Recorder(store)
+    wire.step(6, gene_boolean, {"bq_operator": "UNION"})
+
+    reports = _reports(store, wire, 6)
+    assert [(one.kind, one.tree) for one in reports] == [
+        ("transform", Missing(what=f"transform search {gene_boolean}"))
+    ]
 
 
 def test_a_sorted_whole_read_keeps_bits_but_no_order(
@@ -662,7 +757,9 @@ def test_a_step_read_before_its_search_path_still_makes_a_leaf(
 
     with _facts(tmp_path, store) as facts:
         assert facts.leaf(SIGNALP_LEAF.key) is not None
-    assert recorded_trees(store, cassette, PLASMO) == {"7": SIGNALP_LEAF}
+    assert [one.tree for one in recorded_reports(store, cassette, PLASMO)] == [
+        SIGNALP_LEAF
+    ]
 
 
 def test_a_step_sent_the_default_filter_shares_the_unfiltered_leaf(

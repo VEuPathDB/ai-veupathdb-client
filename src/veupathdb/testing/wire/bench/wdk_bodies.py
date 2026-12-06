@@ -152,3 +152,21 @@ class BooleanParameters(_Plain):
 class OrthologParameters(_Plain):
     organism: Json[list[str]]
     is_syntenic: Literal["yes", "no"] = Field(alias="isSyntenic")
+
+
+class _SearchParameter(_Wdk):
+    name: str
+    type: str
+
+
+class _SearchData(_Wdk):
+    parameters: list[_SearchParameter] = Field(default_factory=list)
+
+
+class SearchDefinition(_Wdk):
+    search_data: _SearchData
+
+    def takes_a_step(self) -> bool:
+        return any(
+            parameter.type == "input-step" for parameter in self.search_data.parameters
+        )

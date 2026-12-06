@@ -27,6 +27,16 @@ REPRESENTATIVE = [
     {"name": "representativeTranscriptOnly", "value": {}, "disabled": False}
 ]
 BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
+TREE = {
+    "name": "s",
+    "isPublic": False,
+    "isSaved": False,
+    "stepTree": {
+        "stepId": 3,
+        "primaryInput": {"stepId": 1},
+        "secondaryInput": {"stepId": 2},
+    },
+}
 
 
 class Recorder:

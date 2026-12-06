@@ -8,6 +8,7 @@ from tests.unit.wire.bench._wire import (
     SIGNALP_VALUES,
     TM,
     TM_VALUES,
+    TREE,
     USER,
     WHOLE,
     Recorder,
@@ -33,16 +34,6 @@ BOTH = [
     ("PF3D7_0000003", "PF3D7_0000003.1"),
     ("PF3D7_0000000", "PF3D7_0000000.2"),
 ]
-TREE = {
-    "name": "s",
-    "isPublic": False,
-    "isSaved": False,
-    "stepTree": {
-        "stepId": 3,
-        "primaryInput": {"stepId": 1},
-        "secondaryInput": {"stepId": 2},
-    },
-}
 ORTHOLOGS = {
     "organism": '["Plasmodium vivax P01"]',
     "isSyntenic": "no",

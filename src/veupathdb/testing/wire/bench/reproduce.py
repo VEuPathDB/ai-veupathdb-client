@@ -29,6 +29,7 @@ _COUNT_KIND: dict[StepKind | None, Kind] = {
     "leaf": "leaf_count",
     "combine": "step_count",
     "orthologs": "orthologs",
+    "transform": "step_count",
     None: "step_count",
 }
 
