@@ -43,6 +43,7 @@ class Site:
     last: datetime | None = None
     slowed: int = 0
     throttles: int = 0
+    halted: str | None = None
 
 
 class Pace:
@@ -76,7 +77,7 @@ class Pace:
 
     def halt(self, site: Site, host: str, wait: float) -> str | None:
         if site.throttles >= _MOST_THROTTLES:
-            return f"{site.throttles} throttles in a row from {host}"
-        if wait > _LONGEST_BACKOFF:
-            return f"{host} asks for a pause of {wait:g} s"
-        return None
+            site.halted = f"{site.throttles} throttles in a row from {host}"
+        elif wait > _LONGEST_BACKOFF:
+            site.halted = f"{host} asks for a pause of {wait:g} s"
+        return site.halted

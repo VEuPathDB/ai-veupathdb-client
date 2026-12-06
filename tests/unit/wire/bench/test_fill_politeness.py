@@ -17,7 +17,12 @@ from veupathdb.settings import (
     veupathdb_settings_source,
 )
 from veupathdb.testing.wire.__main__ import main
-from veupathdb.testing.wire.bench.fill import Budget, Limits, fill_client
+from veupathdb.testing.wire.bench.fill import (
+    Budget,
+    BudgetStopError,
+    Limits,
+    fill_client,
+)
 from veupathdb.testing.wire.bench.fill_pace import Pace, Site
 
 Answer = Callable[[httpx.Request], httpx.Response]
@@ -286,3 +291,53 @@ async def test_a_throttle_at_the_cap_stops_before_its_wait(tmp_path: Path) -> No
 
     assert (answered.status_code, len(sent), clock.slept) == (429, 2, [30.0])
     assert "cap of 2" in budget.stopped
+
+
+@pytest.mark.parametrize("closing", [False, True])
+async def test_a_long_pause_ends_a_sweep_request_without_its_wait(
+    tmp_path: Path, closing: bool
+) -> None:
+    clock = FakeClock(NIGHT)
+    budget = budget_at(tmp_path, clock)
+    budget.past_setup()
+    if closing:
+        budget.close_out()
+    answer, sent = _answers(httpx.Response(503, headers={"Retry-After": "86400"}))
+    method = "GET" if closing else "DELETE"
+
+    with budget.hold():
+        async with fill_client(budget, httpx.MockTransport(answer)) as client:
+            answered = await client.request(method, f"https://{_SITES[0]}/s/5")
+            with pytest.raises(BudgetStopError):
+                await client.request(method, f"https://{_SITES[0]}/s/6")
+
+    assert (answered.status_code, len(sent), clock.slept) == (503, 1, [])
+    assert budget.stopped == f"{_SITES[0]} asks for a pause of 86400 s"
+    assert budget.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("closing", "reason"),
+    [
+        (False, f"5 throttles in a row from {_SITES[0]}"),
+        (True, "5 answers in a row were 4xx"),
+    ],
+)
+async def test_five_throttles_end_a_sweep_on_that_site(
+    tmp_path: Path, closing: bool, reason: str
+) -> None:
+    clock = FakeClock(NIGHT)
+    budget = budget_at(tmp_path, clock)
+    budget.past_setup()
+    if closing:
+        budget.close_out()
+    answer, sent = _answers(*[httpx.Response(429) for _ in range(9)])
+    method = "GET" if closing else "DELETE"
+
+    with budget.hold():
+        async with fill_client(budget, httpx.MockTransport(answer)) as client:
+            answered = await client.request(method, f"https://{_SITES[0]}/s/5")
+
+    assert (answered.status_code, len(sent)) == (429, 5)
+    assert budget.stopped == reason
+    assert budget.count() == 5

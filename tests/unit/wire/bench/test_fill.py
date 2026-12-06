@@ -792,3 +792,37 @@ async def test_a_fill_replaces_an_earlier_left_file_at_its_start(
     await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
 
     assert seen == [{"remaining": [], "possible": []}]
+
+
+async def test_a_long_pause_ends_the_closing_sweep_and_leaves_the_rest(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    listed: list[str] = []
+    deletes: list[str] = []
+
+    def paused(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if request.method == "GET" and path == f"{REAL_USER}/strategies":
+            listed.extend(f"strategies/{s}" for s in upstream.live)
+        if listed and request.method == "DELETE":
+            deletes.append(path)
+            return httpx.Response(503, headers={"Retry-After": "86400"})
+        return None
+
+    upstream = Upstream(clock, fail=paused, lost=_lost_strategies(2))
+    plan = pilot(tmp_path / "plan")
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    assert len(listed) == 2
+    assert len(deletes) == 1
+    assert 86400.0 not in clock.slept
+    assert result.remaining == listed
+    assert _left(tmp_path) == {
+        "remaining": listed,
+        "possible": [
+            _first_create(plan, "/strategies", 32),
+            _first_create(plan, "/strategies", 33),
+        ],
+    }

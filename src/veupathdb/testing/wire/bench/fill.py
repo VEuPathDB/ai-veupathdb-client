@@ -252,6 +252,8 @@ class BudgetTransport(httpx.AsyncBaseTransport):
         site = self.pace.site(request.url.host)
         async with site.lock:
             while True:
+                if site.halted is not None:
+                    raise BudgetStopError(site.halted)
                 await self.pace.keep_gap(site)
                 await self.budget.admit(request.method)
                 async with self.pace.across:
@@ -260,10 +262,10 @@ class BudgetTransport(httpx.AsyncBaseTransport):
                 if wait is None:
                     return response
                 halted = self.pace.halt(site, request.url.host, wait)
-                if halted is None:
-                    self.budget.foresee(request.method)
-                else:
+                if halted is not None:
                     self.budget.stop(halted)
+                    return response
+                self.budget.foresee(request.method)
                 if self.budget.refuses(request.method):
                     return response
                 await response.aclose()
