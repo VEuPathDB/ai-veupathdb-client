@@ -69,6 +69,15 @@ def _source_genes(bits: FrozenBitMap, facts: FactStore) -> dict[str, str] | Miss
     return genes
 
 
+def _unread(read: OrthologRead, facts: FactStore) -> Missing:
+    if facts.cut(read):
+        return Missing(what=f"ortholog read cut: {read.name()}")
+    syntenic = "yes" if read.syntenic else "no"
+    return Missing(
+        what=f"orthologs from {read.source} to {read.target}, isSyntenic {syntenic}"
+    )
+
+
 def _image(
     bits: FrozenBitMap, node: OrthologNode, facts: FactStore
 ) -> FrozenBitMap | Missing:
@@ -81,9 +90,7 @@ def _image(
             read = OrthologRead(source=source, target=target, syntenic=node.syntenic)
             targets = facts.relation(read, gene)
             if targets is None:
-                syntenic = "yes" if node.syntenic else "no"
-                what = f"orthologs from {source} to {target}, isSyntenic {syntenic}"
-                return Missing(what=what)
+                return _unread(read, facts)
             image.extend(targets)
     return FrozenBitMap(image)
 

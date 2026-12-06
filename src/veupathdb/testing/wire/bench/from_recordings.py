@@ -400,6 +400,7 @@ def _put_pair(
         for values in request.report_config.rows(body, PAIR_COLUMNS)
     ]
     if any(row.cut() for row in rows):
+        facts.put_cut(read)
         return False
     relations: list[Relation] = []
     for row in rows:

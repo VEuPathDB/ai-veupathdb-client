@@ -227,6 +227,7 @@ def test_a_pair_read_stores_the_input_genes_behind_each_target(
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
+        assert not facts.cut(PF_PV)
         first = facts.index.index_of("PVP01_0000001.1")
         second = facts.index.index_of("PVP01_0000002.1")
         assert (first, second) == (0, 1)
@@ -263,6 +264,7 @@ def test_a_cut_orthologs_value_leaves_the_pair_unread(
 
     with _facts(tmp_path, store) as facts:
         assert len(cut) == 4000
+        assert facts.cut(PF_PV)
         assert facts.relation(PF_PV, "PF3D7_0000001") is None
         assert facts.index.index_of("PVP01_0000001.1") is None
         assert facts.keyed(read.key()) is None

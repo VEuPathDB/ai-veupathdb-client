@@ -473,3 +473,12 @@ def test_a_threshold_combines_with_a_leaf(store: FactStore) -> None:
         right=LeafNode(key="other"),
     )
     assert _bits(evaluate(tree, store)) == FrozenBitMap([at["G2.1"]])
+
+
+def test_a_cut_pair_read_is_a_miss_that_says_so(store: FactStore) -> None:
+    _seed_orthologs(store)
+    store.put_cut(OrthologRead(source=_TOXO, target=_EIMERIA, syntenic=True))
+    answer = evaluate(_orthologs(True, frozenset({_EIMERIA})), store)
+    assert answer == Missing(
+        what=f"ortholog read cut: {_TOXO} -> {_EIMERIA} syntenic=yes"
+    )

@@ -412,3 +412,13 @@ def test_a_universe_record_of_an_organism_not_asked_for_is_refused(
             store.put_universe([PF], [*PF_UNIVERSE, _in(PV, "V1", "V1.1")])
         assert not store.universe_read(PF)
         assert store.index.index_of("G1.1") is None
+
+
+def test_a_cut_pair_read_is_marked_and_stays_unread(tmp_path: Path) -> None:
+    path = tmp_path / "facts.sqlite"
+    with FactStore.open(path) as store:
+        store.put_cut(PF_PV)
+    with FactStore.open(path) as reopened:
+        assert reopened.cut(PF_PV)
+        assert not reopened.cut(PF_PV.model_copy(update={"syntenic": True}))
+        assert reopened.relation(PF_PV, "G1") is None

@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS ortholog_reads (
     syntenic INTEGER NOT NULL,
     PRIMARY KEY (source, target, syntenic)
 );
+CREATE TABLE IF NOT EXISTS ortholog_cuts (
+    source TEXT NOT NULL,
+    target TEXT NOT NULL,
+    syntenic INTEGER NOT NULL,
+    PRIMARY KEY (source, target, syntenic)
+);
 CREATE TABLE IF NOT EXISTS relations (
     source TEXT NOT NULL,
     target_organism TEXT NOT NULL,
@@ -340,6 +346,20 @@ class FactStore:
             read.key(),
         ).fetchone()
         return marker is not None
+
+    def put_cut(self, read: OrthologRead) -> None:
+        self._db.execute(
+            "INSERT OR IGNORE INTO ortholog_cuts (source, target, syntenic)"
+            " VALUES (?, ?, ?)",
+            read.key(),
+        )
+
+    def cut(self, read: OrthologRead) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM ortholog_cuts WHERE source = ? AND target = ? AND syntenic = ?",
+            read.key(),
+        ).fetchone()
+        return row is not None
 
     def relation(self, read: OrthologRead, gene: str) -> list[int] | None:
         key = read.key()
