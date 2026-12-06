@@ -1,0 +1,240 @@
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from pyroaring import FrozenBitMap
+
+from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
+from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Relation
+from veupathdb.testing.wire.bench.records import Counts, RecordId
+from veupathdb.testing.wire.bench.tree import (
+    CombineNode,
+    LeafNode,
+    Node,
+    Op,
+    OrthologNode,
+)
+
+_TOXO = "Toxoplasma gondii ME49"
+_NEOSPORA = "Neospora caninum Liverpool"
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> Iterator[FactStore]:
+    with FactStore.open(tmp_path / "facts.sqlite") as facts:
+        yield facts
+
+
+def _add(store: FactStore, *records: tuple[str, str]) -> list[int]:
+    return [
+        store.index.add(RecordId(gene=gene, transcript=transcript, project="ToxoDB"))
+        for gene, transcript in records
+    ]
+
+
+def _put_leaf(store: FactStore, key: str, indexes: list[int]) -> None:
+    bits = FrozenBitMap(indexes)
+    store.put_leaf(
+        key,
+        Leaf(
+            search="GenesByTaxon",
+            parameters={"organism": f'["{_TOXO}"]'},
+            status=200,
+            counts=store.index.counts(bits),
+            bits=bits,
+            order=indexes,
+            ms=10.0,
+        ),
+    )
+
+
+def _combine(op: Op, left: str, right: str) -> CombineNode:
+    return CombineNode(op=op, left=LeafNode(key=left), right=LeafNode(key=right))
+
+
+def _bits(answer: Answer | Missing) -> FrozenBitMap | None:
+    assert type(answer) is Answer
+    return answer.bits
+
+
+def _counts(answer: Answer | Missing) -> Counts:
+    assert type(answer) is Answer
+    return answer.counts
+
+
+def test_intersect_union_minus_rminus(store: FactStore) -> None:
+    _add(
+        store,
+        ("G1", "G1.1"),
+        ("G1", "G1.2"),
+        ("G2", "G2.1"),
+        ("G3", "G3.1"),
+        ("G4", "G4.1"),
+    )
+    _put_leaf(store, "left", [0, 2, 3])
+    _put_leaf(store, "right", [1, 3, 4])
+    expected: dict[Op, tuple[list[int], Counts]] = {
+        "INTERSECT": ([3], Counts(total=1, display=1)),
+        "UNION": ([0, 1, 2, 3, 4], Counts(total=5, display=4)),
+        "MINUS": ([0, 2], Counts(total=2, display=2)),
+        "RMINUS": ([1, 4], Counts(total=2, display=2)),
+    }
+    for op, (bits, counts) in expected.items():
+        answer = evaluate(_combine(op, "left", "right"), store)
+        assert answer == Answer(bits=FrozenBitMap(bits), counts=counts, order=None)
+
+
+def test_a_multi_transcript_gene_counts_once(store: FactStore) -> None:
+    left, right = _add(store, ("G1", "G1.1"), ("G1", "G1.2"))
+    _put_leaf(store, "left", [left])
+    _put_leaf(store, "right", [right])
+    union = evaluate(_combine("UNION", "left", "right"), store)
+    intersect = evaluate(_combine("INTERSECT", "left", "right"), store)
+    assert _counts(union) == Counts(total=2, display=1)
+    assert _counts(intersect) == Counts(total=0, display=0)
+
+
+def test_an_empty_leaf_is_an_answer_not_a_miss(store: FactStore) -> None:
+    _add(store, ("G1", "G1.1"), ("G2", "G2.1"))
+    _put_leaf(store, "empty", [])
+    _put_leaf(store, "full", [0, 1])
+    alone = evaluate(LeafNode(key="empty"), store)
+    assert alone == Answer(
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=[]
+    )
+    combined = evaluate(_combine("INTERSECT", "empty", "full"), store)
+    assert combined == Answer(
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
+    )
+
+
+def test_a_count_only_leaf_cannot_be_combined(store: FactStore) -> None:
+    _add(store, ("G1", "G1.1"))
+    _put_leaf(store, "full", [0])
+    store.put_leaf(
+        "counted",
+        Leaf(
+            search="GenesWithSignalPeptide",
+            parameters={},
+            status=200,
+            counts=Counts(total=117, display=116),
+            bits=None,
+            order=None,
+            ms=10.0,
+        ),
+    )
+    alone = evaluate(LeafNode(key="counted"), store)
+    assert alone == Answer(bits=None, counts=Counts(total=117, display=116), order=None)
+    combined = evaluate(_combine("UNION", "full", "counted"), store)
+    assert combined == Missing(what="bits of leaf counted")
+
+
+def test_an_unknown_leaf_is_a_miss(store: FactStore) -> None:
+    _add(store, ("G1", "G1.1"))
+    _put_leaf(store, "full", [0])
+    assert evaluate(LeafNode(key="nowhere"), store) == Missing(what="leaf nowhere")
+    combined = evaluate(_combine("MINUS", "full", "nowhere"), store)
+    assert combined == Missing(what="leaf nowhere")
+
+
+def _orthologs(syntenic: bool, organisms: frozenset[str]) -> Node:
+    return OrthologNode(
+        input=LeafNode(key="input"), organisms=organisms, syntenic=syntenic
+    )
+
+
+def _seed_orthologs(store: FactStore) -> None:
+    g1, g2, h1, h2, h3 = _add(
+        store,
+        ("G1", "G1.1"),
+        ("G2", "G2.1"),
+        ("H1", "H1.1"),
+        ("H2", "H2.1"),
+        ("N1", "N1.1"),
+    )
+    _put_leaf(store, "input", [g1, g2])
+    store.put_relations(
+        g1,
+        [
+            Relation(target=h1, syntenic=True),
+            Relation(target=h2, syntenic=False),
+            Relation(target=h3, syntenic=True),
+        ],
+    )
+    store.put_relations(g2, [])
+    store.put_attribute(h1, "organism", _TOXO)
+    store.put_attribute(h2, "organism", _TOXO)
+    store.put_attribute(h3, "organism", _NEOSPORA)
+
+
+def test_orthologs_restrict_to_the_target_organism_and_syntenic(
+    store: FactStore,
+) -> None:
+    _seed_orthologs(store)
+    toxo = frozenset({_TOXO})
+    syntenic = evaluate(_orthologs(True, toxo), store)
+    assert syntenic == Answer(
+        bits=FrozenBitMap([2]), counts=Counts(total=1, display=1), order=None
+    )
+    every = evaluate(_orthologs(False, toxo), store)
+    assert _bits(every) == FrozenBitMap([2, 3])
+    both = evaluate(_orthologs(True, frozenset({_TOXO, _NEOSPORA})), store)
+    assert _bits(both) == FrozenBitMap([2, 4])
+
+
+def test_orthologs_of_an_unread_gene_are_a_miss(store: FactStore) -> None:
+    _seed_orthologs(store)
+    (g3,) = _add(store, ("G3", "G3.1"))
+    _put_leaf(store, "input", [0, 1, g3])
+    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
+    assert answer == Missing(what="orthologs of gene G3")
+
+
+def test_a_target_of_unknown_organism_is_a_miss(store: FactStore) -> None:
+    (g1, h1) = _add(store, ("G1", "G1.1"), ("H1", "H1.1"))
+    _put_leaf(store, "input", [g1])
+    store.put_relations(g1, [Relation(target=h1, syntenic=True)])
+    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
+    assert answer == Missing(what=f"attribute organism of {h1}")
+
+
+def test_a_gene_with_no_orthologs_gives_an_empty_answer(store: FactStore) -> None:
+    (g1,) = _add(store, ("G1", "G1.1"))
+    _put_leaf(store, "input", [g1])
+    store.put_relations(g1, [])
+    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
+    assert answer == Answer(
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
+    )
+
+
+def test_a_leaf_pages_in_its_stored_order(store: FactStore) -> None:
+    _add(store, ("G1", "G1.1"), ("G2", "G2.1"), ("G3", "G3.1"))
+    _put_leaf(store, "full", [2, 0, 1])
+    answer = evaluate(LeafNode(key="full"), store)
+    assert type(answer) is Answer
+    assert page(answer, 0, 2) == [2, 0]
+    assert page(answer, 1, 1) == [0]
+    assert page(answer, 2, 5) == [1]
+    assert page(answer, 3, 1) == []
+
+
+def test_a_computed_node_cannot_be_paged(store: FactStore) -> None:
+    _add(store, ("G1", "G1.1"), ("G2", "G2.1"))
+    _put_leaf(store, "left", [0])
+    _put_leaf(store, "right", [1])
+    answer = evaluate(_combine("UNION", "left", "right"), store)
+    assert type(answer) is Answer
+    assert page(answer, 0, 1) == Missing(what="record order of the answer")
+    assert page(answer, 0, 0) == []
+
+
+def test_a_tree_round_trips_through_json() -> None:
+    tree = CombineNode(
+        op="RMINUS",
+        left=LeafNode(key="a"),
+        right=OrthologNode(
+            input=LeafNode(key="b"), organisms=frozenset({_TOXO}), syntenic=True
+        ),
+    )
+    assert CombineNode.model_validate_json(tree.model_dump_json()) == tree
