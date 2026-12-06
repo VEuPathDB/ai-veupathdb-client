@@ -5,6 +5,8 @@ from collections.abc import Callable, Iterable
 from pydantic import BaseModel
 from pyroaring import AbstractBitMap
 
+from veupathdb.testing.wire.bench.collation import collated
+
 
 class RecordId(BaseModel, frozen=True):
     gene: str
@@ -74,8 +76,10 @@ class RecordIndex:
     def genes(self, bits: AbstractBitMap) -> frozenset[str]:
         return frozenset(self._records[i].gene for i in bits)
 
-    def primary_key_order(self, bits: AbstractBitMap) -> list[int]:
-        return sorted(bits, key=lambda i: self._records[i].primary_key())
+    def primary_key_order(self, bits: AbstractBitMap) -> list[int] | None:
+        held = list(bits)
+        ranked = collated([self._records[i].primary_key() for i in held])
+        return None if ranked is None else [held[at] for at in ranked]
 
     def counts(self, bits: AbstractBitMap) -> Counts:
         return Counts(total=len(bits), display=len(self.genes(bits)))

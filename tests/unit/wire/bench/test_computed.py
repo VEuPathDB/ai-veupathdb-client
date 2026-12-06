@@ -477,6 +477,26 @@ def test_the_view_keeps_each_genes_longest_transcript_in_the_answers_order(
     assert _ids(served) == ["PF3D7_0200100.1", "PF3D7_0100100.2", "PF3D7_0300100.1"]
 
 
+def test_a_length_tie_between_ids_that_fold_alike_is_a_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    at = _universe(
+        snapshot,
+        [
+            ("PF3D7_0500100", "PF3D7_0500100.1", {LENGTH: "700"}),
+            ("PF3D7_0500100", "PF3D7_0500100-1", {LENGTH: "700"}),
+        ],
+    )
+    order = [at["PF3D7_0500100-1"], at["PF3D7_0500100.1"]]
+    trees.held[7] = LeafNode(key=_leaf(snapshot, GENE_TYPE, {"organism": "x"}, order))
+
+    missed = computed.answer(_stepped(7, _representative(5)), trees, snapshot)
+
+    assert missed == Miss(
+        reason="the longest transcript of PF3D7_0500100 under the site collation"
+    )
+
+
 def test_a_counts_only_view_needs_no_lengths(snapshot: Snapshot, trees: Trees) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 

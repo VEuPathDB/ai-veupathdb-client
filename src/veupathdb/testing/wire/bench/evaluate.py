@@ -181,14 +181,13 @@ def _listed(node: IdListNode, facts: FactStore) -> _Listed | Missing:
         reached = _element(element, facts)
         if isinstance(reached, Missing):
             return reached
-        new = sorted(
-            set(reached) - seen, key=lambda i: facts.index.record(i).transcript
-        )
+        new = FrozenBitMap(set(reached) - seen)
         seen.update(new)
-        if len(facts.index.genes(FrozenBitMap(new))) > 1:
+        ranked = facts.index.primary_key_order(new)
+        if ranked is None or len(facts.index.genes(new)) > 1:
             order = None
-        if order is not None:
-            order.extend(new)
+        elif order is not None:
+            order.extend(ranked)
     return _Listed(reached=frozenset(seen), order=order)
 
 

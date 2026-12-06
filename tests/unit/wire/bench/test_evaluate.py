@@ -642,3 +642,36 @@ def test_an_id_list_inside_a_combine_is_its_set(store: FactStore) -> None:
 
     assert type(answer) is Answer
     assert answer.bits == FrozenBitMap([at["G2.1"], at["G4.1"]])
+
+
+def test_transcripts_of_one_gene_that_fold_alike_have_no_order(
+    store: FactStore,
+) -> None:
+    store.put_universe(
+        [_TOXO],
+        [
+            UniverseRecord(
+                id=RecordId(gene="G5", transcript=transcript, project="ToxoDB"),
+                organism=_TOXO,
+            )
+            for transcript in ("G5.1", "G5-1")
+        ],
+    )
+    _read_aliases(store)
+
+    answer = evaluate(_ids("G5"), store)
+
+    assert type(answer) is Answer
+    assert answer.order is None
+    assert answer.counts == Counts(total=2, display=1)
+
+
+def test_a_union_over_ids_that_fold_alike_has_no_order(store: FactStore) -> None:
+    g1, g2 = _add(store, ("cgd5_40", "cgd5_40-RA"), ("Cgd5_40", "Cgd5_40-RA"))
+    _put_leaf(store, "left", [g1])
+    _put_leaf(store, "right", [g2])
+
+    answer = evaluate(_combine("UNION", "left", "right"), store)
+
+    assert type(answer) is Answer
+    assert answer.order is None

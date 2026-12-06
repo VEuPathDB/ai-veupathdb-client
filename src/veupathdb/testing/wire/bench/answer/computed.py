@@ -118,18 +118,34 @@ def _length(i: int, facts: FactStore) -> Decimal | Missing:
     return value
 
 
-def _representatives(bits: FrozenBitMap, facts: FactStore) -> FrozenBitMap | Missing:
-    best: dict[str, tuple[tuple[Decimal, str], int]] = {}
-    for i in bits:
+def _longest(gene: str, held: list[int], facts: FactStore) -> int | Missing:
+    lengths: dict[int, Decimal] = {}
+    for i in held:
         length = _length(i, facts)
         if isinstance(length, Missing):
             return length
-        record = facts.index.record(i)
-        rank = (-length, record.transcript)
-        held = best.get(record.gene)
-        if held is None or rank < held[0]:
-            best[record.gene] = (rank, i)
-    return FrozenBitMap(i for _, i in best.values())
+        lengths[i] = length
+    top = max(lengths.values())
+    tied = [i for i in held if lengths[i] == top]
+    ranked = facts.index.primary_key_order(FrozenBitMap(tied))
+    if ranked is None:
+        return Missing(
+            what=f"the longest transcript of {gene} under the site collation"
+        )
+    return ranked[0]
+
+
+def _representatives(bits: FrozenBitMap, facts: FactStore) -> FrozenBitMap | Missing:
+    by_gene: dict[str, list[int]] = {}
+    for i in bits:
+        by_gene.setdefault(facts.index.record(i).gene, []).append(i)
+    kept: list[int] = []
+    for gene, held in by_gene.items():
+        longest = _longest(gene, held, facts)
+        if isinstance(longest, Missing):
+            return longest
+        kept.append(longest)
+    return FrozenBitMap(kept)
 
 
 def _shown(
