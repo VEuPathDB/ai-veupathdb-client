@@ -23,6 +23,7 @@ from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode
+from veupathdb.testing.wire.key import FAKE_USER_ID
 
 RECORDED: JSONObject = json.loads(
     (Path(__file__).parent / "state_recorded.json").read_text()
@@ -899,3 +900,17 @@ def test_a_read_of_a_curated_study_is_answered(snapshot: Snapshot) -> None:
     held = _json(keyed.answer(request, CaseState("a"), snapshot))
 
     assert held == {"study": {"isUserStudy": False}}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/eda/studies/STUDY_1",
+        f"/eda/users/{FAKE_USER_ID}/analyses/plasmodb/abc12",
+        "/vdi/datasets/vdi9",
+    ],
+)
+def test_a_named_id_outside_the_wdk_account_is_admitted(path: str) -> None:
+    request = AnswerRequest(host=PLASMO, method="GET", path=path, query=(), body=b"")
+
+    assert admitted(request, "state") is None

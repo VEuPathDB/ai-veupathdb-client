@@ -57,6 +57,7 @@ def _conform_parser(
     conforming = commands.add_parser("conform")
     conforming.add_argument("--snapshot", type=Path, required=True)
     conforming.add_argument("--wire", type=Path, required=True)
+    conforming.add_argument("--judging", action="store_true")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -153,7 +154,7 @@ def _snapshot(args: argparse.Namespace) -> None:
 
 def _conform(args: argparse.Namespace) -> int:
     with Snapshot(args.snapshot) as snapshot:
-        report = conform(snapshot, WireStore(args.wire))
+        report = conform(snapshot, WireStore(args.wire), judging=args.judging)
     for line in report.lines():
         sys.stdout.write(f"{line}\n")
     return 1 if report.differs() else 0

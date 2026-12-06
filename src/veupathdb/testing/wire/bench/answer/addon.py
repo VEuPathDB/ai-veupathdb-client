@@ -20,7 +20,7 @@ from veupathdb.testing.wire.addon import (
     request_query,
     request_token,
 )
-from veupathdb.testing.wire.bench.answer import state
+from veupathdb.testing.wire.bench.answer import computed, state
 from veupathdb.testing.wire.bench.answer.admission import admitted
 from veupathdb.testing.wire.bench.answer.model import (
     Answered,
@@ -163,8 +163,10 @@ class AnswerAddon:
         oauth_url: str = DEFAULT_OAUTH_URL,
         slow_count_seconds: float = SLOW_COUNT_SECONDS,
         clock: Clock | None = None,
+        halting: bool = True,
     ) -> None:
         self.snapshot = snapshot
+        self.halting = halting
         self.slow_count_seconds = slow_count_seconds
         self.clock = clock or SystemClock()
         self._waits: dict[str, float] = {}
@@ -352,7 +354,7 @@ class AnswerAddon:
     def _in_case(self, request: AnswerRequest, case: _Case) -> Responded:
         name = case.state.case
         family = family_of(request)
-        if case.misses:
+        if case.misses and self.halting:
             case.halted += 1
             return Responded(_refusal(self._miss(request, name, family, _HALTED)))
         if request.host != self.snapshot.manifest.host:
@@ -368,6 +370,12 @@ class AnswerAddon:
             return self._halt(case, self._miss(request, name, family, answered.reason))
         case.answered[family] += 1
         return _answered(answered, self.slow_count_seconds)
+
+    def feed(self, case: str, request: AnswerRequest) -> None:
+        if self.halting:
+            message = "only a judging proxy is fed recorded answers"
+            raise ValueError(message)
+        computed.fed(request, self._cases[case].state)
 
     @staticmethod
     def _halt(case: _Case, miss: BenchMiss) -> Responded:

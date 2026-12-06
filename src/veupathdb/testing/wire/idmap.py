@@ -177,6 +177,9 @@ class IdMap:
     def minted(self, kind: str, value: str) -> str:
         return self._map.get((kind, value), value)
 
+    def knows(self, kind: str, value: str) -> bool:
+        return (kind, value) in self._map
+
     def rewrite_path(self, path: str) -> str:
         parts = segments(path)
         for at, kind in _owned(parts):

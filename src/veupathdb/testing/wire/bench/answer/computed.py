@@ -335,6 +335,11 @@ def answer(
     )
 
 
+def fed(request: AnswerRequest, case: CaseState) -> None:
+    if request.shape() == _STEP_REPORT:
+        case.reported(int(request.slots()["{id}"]))
+
+
 def estimated_size(step_id: int, case: CaseState, snapshot: Snapshot) -> Sized | Miss:
     tree = case.node(step_id)
     if isinstance(tree, Miss):

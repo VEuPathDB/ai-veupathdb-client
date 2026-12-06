@@ -497,6 +497,9 @@ _HANDLERS: Mapping[tuple[str, str], Callable[[_Call], Answered | Miss]] = (
 )
 
 
+SERVED = frozenset(f"{method} {template}" for method, template in _HANDLERS)
+
+
 def answer(
     request: AnswerRequest, case: CaseState, snapshot: Snapshot
 ) -> Answered | Miss:
