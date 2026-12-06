@@ -14,9 +14,9 @@ from veupathdb.testing.wire.bench.answer.model import AnswerRequest
 from veupathdb.testing.wire.bench.answer.route import family_of
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot
-from veupathdb.testing.wire.idmap import IdMap
+from veupathdb.testing.wire.idmap import DATASETS, IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID
-from veupathdb.testing.wire.models import Cassette, Exchange
+from veupathdb.testing.wire.models import STEPS, STRATEGIES, Cassette, Exchange
 from veupathdb.testing.wire.signing import CASE_CLAIM
 from veupathdb.testing.wire.store import WireStore
 
@@ -31,6 +31,22 @@ _MISS_STATUS = 418
 _OK = 200
 _MISS_HEADER = "X-Bench-Miss"
 _HALTED = "halted"
+_ACCOUNT_COPIED = frozenset(
+    {
+        "createdTime",
+        "lastModified",
+        "lastRunTime",
+        "lastViewed",
+        "signature",
+        "author",
+        "organization",
+    }
+)
+_STEP_KEYS = frozenset({"id", "stepId", "rootStepId"})
+_STRATEGY_KEY = "strategyId"
+_STEPS_KEY = "steps"
+_PARAMETERS_KEY = "parameters"
+_STEP_INPUTS = ("bq_left_op_", "bq_right_op_", "gene_result")
 _REASONS = 8
 
 
@@ -111,16 +127,73 @@ def _report_body(value: JSONValue | None) -> JSONValue | None:
             return value
 
 
+def _minted(ids: IdMap, kind: str, value: JSONValue) -> JSONValue:
+    match value:
+        case bool():
+            return value
+        case int():
+            return int(ids.minted(kind, str(value)))
+        case str():
+            return ids.minted(kind, value)
+        case _:
+            return value
+
+
+def _parameter(ids: IdMap, name: str, value: JSONValue) -> JSONValue:
+    kind = STEPS if name.startswith(_STEP_INPUTS) else DATASETS
+    return _minted(ids, kind, value)
+
+
+def _field(ids: IdMap, key: str, item: JSONValue) -> JSONValue:
+    if key in _ACCOUNT_COPIED:
+        return field_shape(item)
+    if key in _STEP_KEYS:
+        return _minted(ids, STEPS, item)
+    if key == _STRATEGY_KEY:
+        return _minted(ids, STRATEGIES, item)
+    match item:
+        case dict() if key == _STEPS_KEY:
+            return {
+                ids.minted(STEPS, name): _derived(ids, one)
+                for name, one in item.items()
+            }
+        case dict() if key == _PARAMETERS_KEY:
+            return {name: _parameter(ids, name, one) for name, one in item.items()}
+        case _:
+            return _derived(ids, item)
+
+
+def _derived(ids: IdMap, value: JSONValue | None) -> JSONValue | None:
+    match value:
+        case dict():
+            return {key: _field(ids, key, item) for key, item in value.items()}
+        case list():
+            return [_derived(ids, item) for item in value]
+        case _:
+            return value
+
+
 def _items(value: JSONValue | None) -> set[str]:
     match value:
         case list():
-            return {json.dumps(field_shape(item), sort_keys=True) for item in value}
+            return {json.dumps(item, sort_keys=True) for item in value}
         case _:
-            return {json.dumps(field_shape(value), sort_keys=True)}
+            return {json.dumps(value, sort_keys=True)}
+
+
+def _state_same(kind: str, ours: JSONValue | None, theirs: JSONValue | None) -> bool:
+    if kind == _LIST:
+        return _items(ours) <= _items(theirs)
+    return ours == theirs
 
 
 def _difference(
-    family: str, kind: str, exchange: Exchange, ours: http.Response, theirs: bytes
+    family: str,
+    kind: str,
+    exchange: Exchange,
+    ours: http.Response,
+    theirs: bytes,
+    ids: IdMap,
 ) -> str | None:
     if ours.status_code != exchange.status:
         return f"status {ours.status_code}, recorded {exchange.status}"
@@ -132,8 +205,12 @@ def _difference(
             same = _report_body(_parsed(mine)) == _report_body(_parsed(theirs))
         case _ if exchange.method != "GET" or exchange.status != _OK:
             same = True
-        case _ if kind == _LIST:
-            same = _items(_parsed(mine)) <= _items(_parsed(theirs))
+        case "state":
+            same = _state_same(
+                kind,
+                _derived(IdMap(FAKE_USER_ID), _parsed(mine)),
+                _derived(ids, _parsed(theirs)),
+            )
         case _:
             same = field_shape(_parsed(mine)) == field_shape(_parsed(theirs))
     return None if same else "body"
@@ -217,7 +294,7 @@ class _Run:
         if family == _KEYED and self._superseded(sent, exchange):
             tally.superseded += 1
             return
-        difference = _difference(family, kind, exchange, ours, theirs)
+        difference = _difference(family, kind, exchange, ours, theirs, ids)
         if difference is None:
             tally.equal += 1
             return

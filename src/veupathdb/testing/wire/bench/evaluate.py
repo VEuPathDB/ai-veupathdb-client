@@ -15,6 +15,7 @@ from veupathdb.testing.wire.bench.tree import (
     OrthologNode,
     ThresholdNode,
     column_value,
+    leaf_keys,
 )
 
 
@@ -185,6 +186,11 @@ def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
                 counts=facts.index.counts(bits),
                 order=_order(node, bits, facts),
             )
+
+
+def latency_ms(node: Node, facts: FactStore) -> float:
+    leaves = (facts.leaf(key) for key in leaf_keys(node))
+    return max((leaf.ms for leaf in leaves if leaf is not None), default=0.0)
 
 
 @validate_call

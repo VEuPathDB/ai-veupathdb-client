@@ -191,3 +191,14 @@ def test_a_strategy_body_with_an_odd_step_id_is_learned_safely(step: object) -> 
     ids.learn(_strategy({"stepId": step}), b'{"id": 1}', b'{"id": 300}')
 
     assert ids.live() == [("steps", "900"), ("strategies", "300")]
+
+
+def test_an_id_is_minted_by_its_kind() -> None:
+    ids = _learned()
+
+    assert [
+        ids.minted("steps", "100"),
+        ids.minted("strategies", "100"),
+        ids.minted("datasets", "555"),
+        ids.minted("steps", "555"),
+    ] == ["900", "300", "777", "555"]

@@ -12,11 +12,11 @@ from veupathdb.wdk._http import changes_user_state
 
 Minted = tuple[str, str]
 
-_DATASETS = "datasets"
+DATASETS = "datasets"
 _ANALYSES = "analyses"
 _VDI_DATASETS = "vdi-datasets"
 _ID_KINDS = {"stepId": STEPS, "rootStepId": STEPS, "strategyId": STRATEGIES}
-_USER_KINDS = frozenset({STEPS, STRATEGIES, _DATASETS})
+_USER_KINDS = frozenset({STEPS, STRATEGIES, DATASETS})
 _PARAMETERS = "parameters"
 _DUPLICATED = "duplicated-step-tree"
 _CURRENT = "current"
@@ -174,6 +174,9 @@ class IdMap:
     def _minted_ids(self) -> set[Minted]:
         return {(kind, after) for kind, after, _, _ in self._minted}
 
+    def minted(self, kind: str, value: str) -> str:
+        return self._map.get((kind, value), value)
+
     def rewrite_path(self, path: str) -> str:
         parts = segments(path)
         for at, kind in _owned(parts):
@@ -213,9 +216,7 @@ class IdMap:
             return self._id(_ID_KINDS[key], item)
         match item:
             case dict() if key == _PARAMETERS:
-                return {
-                    name: self._id(_DATASETS, given) for name, given in item.items()
-                }
+                return {name: self._id(DATASETS, given) for name, given in item.items()}
             case _:
                 return self._rewrite(item)
 

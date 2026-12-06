@@ -13,6 +13,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     AnswerRequest,
     CaseState,
     Miss,
+    Sized,
 )
 from veupathdb.testing.wire.bench.inventory import class_of, shape_of
 from veupathdb.testing.wire.bench.shapes import field_shape
@@ -109,8 +110,8 @@ class _Replay:
 def test_every_recorded_wdk_state_exchange_answers_in_the_recordedfield_shape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
-    def one(step_id: int, case: CaseState, snapshot: Snapshot) -> int:
-        return 1
+    def one(step_id: int, case: CaseState, snapshot: Snapshot) -> Sized:
+        return Sized(size=1, latency_ms=0.0)
 
     monkeypatch.setattr(computed, "estimated_size", one)
     store = WireStore(E2E_WIRE)

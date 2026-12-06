@@ -17,7 +17,7 @@ from veupathdb.json_types import JSONObject
 from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.__main__ import main
 from veupathdb.testing.wire.bench.answer.addon import AnswerAddon
-from veupathdb.testing.wire.bench.conform import conform
+from veupathdb.testing.wire.bench.conform import FamilyTally, conform
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.signing import CASE_CLAIM
 
@@ -252,3 +252,155 @@ def test_a_superseded_keyed_answer_is_judged_by_the_kept_one(tmp_path: Path) -> 
     keyed = report.families[0]
     assert (keyed.sent, keyed.equal, keyed.superseded, keyed.differs) == (2, 1, 1, 0)
     assert "keyed: sent 2, equal 1, superseded 1, differs 0" in keyed.line()
+
+
+RECORDED: JSONObject = json.loads(
+    (Path(__file__).parent / "state_recorded.json").read_text()
+)
+GO = "GenesByGoTerm"
+GO_SENT = {
+    "organism": '["Plasmodium falciparum 3D7"]',
+    "go_term": "N/A",
+    "go_term_evidence": '["Curated","Computed"]',
+    "go_term_slim": "No",
+    "go_typeahead": '["GO:0044217"]',
+}
+STEPS = f"{USER}/steps"
+STRATEGIES = f"{USER}/strategies"
+
+
+def _object(value: object) -> JSONObject:
+    assert isinstance(value, dict)
+    return value
+
+
+def _state_wire(root: Path, read: JSONObject, ms: float = 12.0) -> WireStore:
+    store = WireStore(root)
+    wire = Recorder(store)
+    definitions = _object(RECORDED["definitions"])
+    wire.add("GET", f"{CATALOG}/{GO}", response={"searchData": definitions[GO]})
+    counted = wire.add(
+        "POST",
+        f"{CATALOG}/{GO}/reports/standard",
+        {
+            "searchConfig": {"parameters": GO_SENT},
+            "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
+        },
+        {
+            "records": [],
+            "meta": {
+                "totalCount": 3,
+                "displayTotalCount": 3,
+                "viewTotalCount": 3,
+                "responseCount": 0,
+            },
+        },
+    )
+    wire.exchanges[-1] = counted.model_copy(update={"ms": ms})
+    sent = {"searchName": GO, "searchConfig": {"parameters": GO_SENT}}
+    wire.add("POST", STEPS, {**sent, "customName": "GO one"}, {"id": 227426360})
+    leaf = _object(RECORDED["leaf_read"])
+    parameters: JSONObject = dict(GO_SENT)
+    config: JSONObject = {**_object(leaf["searchConfig"]), "parameters": parameters}
+    step: JSONObject = {
+        **leaf,
+        "customName": "GO one",
+        "baseCustomName": "GO one",
+        "searchConfig": config,
+    }
+    wire.add("GET", f"{STEPS}/227426360", response={**step, **read})
+    tree: JSONObject = {"stepId": 227426360}
+    wire.add(
+        "POST",
+        STRATEGIES,
+        {"name": "s", "isPublic": False, "isSaved": False, "stepTree": tree},
+        {"id": 214698000},
+    )
+    validation: JSONObject = {"level": "SEMANTIC", "isValid": True}
+    wire.add(
+        "GET",
+        f"{STRATEGIES}/214698000",
+        response={
+            **_object(RECORDED["strategy_read"]),
+            "name": "s",
+            "description": "",
+            "rootStepId": 227426360,
+            "strategyId": 214698000,
+            "leafAndTransformStepCount": 1,
+            "stepTree": tree,
+            "steps": {
+                "227426360": {
+                    **step,
+                    "estimatedSize": 3,
+                    "strategyId": 214698000,
+                    "validation": validation,
+                }
+            },
+        },
+    )
+    wire.cassette()
+    return store
+
+
+def _state_report(tmp_path: Path, read: JSONObject, ms: float = 12.0) -> FamilyTally:
+    _state_wire(tmp_path / "recorded", {}, ms)
+    write_snapshot(
+        [WireStore(tmp_path / "recorded")], PLASMO, tmp_path / "snap", assume_build=72
+    )
+    _state_wire(tmp_path / "planted", read)
+    with Snapshot(tmp_path / "snap") as snapshot:
+        report = conform(snapshot, WireStore(tmp_path / "planted"))
+    (state,) = [tally for tally in report.families if tally.family == "state"]
+    return state
+
+
+def test_a_state_read_equal_in_every_derived_value_is_equal(tmp_path: Path) -> None:
+    state = _state_report(tmp_path, {})
+
+    assert (state.sent, state.equal, state.differs, state.slow) == (4, 4, 0, 0)
+
+
+def test_a_state_read_sized_over_a_slow_leaf_waits(tmp_path: Path) -> None:
+    state = _state_report(tmp_path, {}, SLOW_MS)
+
+    assert (state.equal, state.slow) == (4, 1)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        {"customName": "GO two"},
+        {"estimatedSize": 3},
+        {"searchName": "GenesByTaxon"},
+        {"validation": {"level": "SEMANTIC", "isValid": True}},
+        {"strategyId": 1},
+    ],
+)
+def test_a_state_read_differing_in_a_derived_value_differs(
+    tmp_path: Path, read: JSONObject
+) -> None:
+    state = _state_report(tmp_path, read)
+
+    assert (state.equal, state.differs) == (3, 1)
+    assert state.first_difference == f"t/one seq 3 GET {STEPS}/227426360: body"
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        {"createdTime": "2020-01-01T00:00:00.000"},
+        {"lastRunTime": "2020-01-01T00:00:00.000"},
+    ],
+)
+def test_account_copied_fields_are_compared_on_shape_only(
+    tmp_path: Path, read: JSONObject
+) -> None:
+    state = _state_report(tmp_path, read)
+
+    assert (state.equal, state.differs) == (4, 0)
+
+
+def test_a_recorded_id_is_compared_after_mapping(tmp_path: Path) -> None:
+    state = _state_report(tmp_path, {"id": 227426360})
+
+    assert (state.equal, state.differs) == (4, 0)

@@ -3,6 +3,8 @@ from __future__ import annotations
 from types import MappingProxyType
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict
+
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.bench.answer import computed
 from veupathdb.testing.wire.bench.answer.model import (
@@ -31,6 +33,13 @@ _GENE_BOOLEAN = "gene_boolean_filter_array"
 _GENE_BOOLEAN_VALUES = MappingProxyType(
     {"INTERSECT": ["YY"], "UNION": ["YY", "YN", "NY"], "MINUS": ["YN"]}
 )
+
+
+class Read(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    body: JSONValue
+    latency_ms: float = 0.0
 
 
 def _filter(name: str, values: list[str]) -> JSONValue:
@@ -80,16 +89,16 @@ def definition(step: StepRecord, snapshot: Snapshot) -> Definition | Miss:
 
 def _sized(
     body: JSONObject, step: StepRecord, case: CaseState, snapshot: Snapshot
-) -> Miss | None:
+) -> Read | Miss:
     body.pop(_ESTIMATED_SIZE, None)
     if not step.sized:
-        return None
-    size = computed.estimated_size(step.id, case, snapshot)
-    if isinstance(size, Miss):
-        return size
-    if size >= 0:
-        body[_ESTIMATED_SIZE] = size
-    return None
+        return Read(body=body)
+    sized = computed.estimated_size(step.id, case, snapshot)
+    if isinstance(sized, Miss):
+        return sized
+    if sized.size >= 0:
+        body[_ESTIMATED_SIZE] = sized.size
+    return Read(body=body, latency_ms=sized.latency_ms)
 
 
 def step_json(
@@ -97,7 +106,7 @@ def step_json(
     case: CaseState,
     snapshot: Snapshot,
     level: Literal["RUNNABLE", "SEMANTIC"],
-) -> JSONObject | Miss:
+) -> Read | Miss:
     template = recorded(snapshot).template("GET", STEP_READ, 200)
     if template is None:
         return Miss(reason="no recorded step read")
@@ -133,8 +142,7 @@ def step_json(
     )
     if held.description is not None:
         body[_DESCRIPTION] = held.description
-    missed = _sized(body, step, case, snapshot)
-    return body if missed is None else missed
+    return _sized(body, step, case, snapshot)
 
 
 def members(root: int, case: CaseState) -> list[StepRecord]:
@@ -194,7 +202,7 @@ def _summary(
 
 def strategy_json(
     strategy: StrategyRecord, case: CaseState, snapshot: Snapshot
-) -> JSONObject | Miss:
+) -> Read | Miss:
     template = recorded(snapshot).template("GET", STRATEGY_READ, 200)
     if template is None:
         return Miss(reason="no recorded strategy read")
@@ -204,11 +212,13 @@ def strategy_json(
     if isinstance(body, Miss):
         return body
     steps: JSONObject = {}
+    slowest = 0.0
     for step in members(strategy.root, case):
         held = step_json(step, case, snapshot, "SEMANTIC")
         if isinstance(held, Miss):
             return held
-        steps[str(step.id)] = held
+        steps[str(step.id)] = held.body
+        slowest = max(slowest, held.latency_ms)
     body.update(
         {
             "steps": steps,
@@ -216,10 +226,10 @@ def strategy_json(
             _ESTIMATED_SIZE: -1,
         }
     )
-    return body
+    return Read(body=body, latency_ms=slowest)
 
 
-def list_json(case: CaseState, snapshot: Snapshot) -> list[JSONValue] | Miss:
+def list_json(case: CaseState, snapshot: Snapshot) -> Read | Miss:
     template = recorded(snapshot).template("GET", STRATEGY_LIST, 200)
     if template is None:
         return Miss(reason="no recorded strategy list")
@@ -229,12 +239,14 @@ def list_json(case: CaseState, snapshot: Snapshot) -> list[JSONValue] | Miss:
         reverse=True,
     )
     items: list[JSONValue] = []
+    slowest = 0.0
     for strategy in held:
         body = _summary(strategy, case, snapshot, template.first_item())
         if isinstance(body, Miss):
             return body
-        missed = _sized(body, case.steps[strategy.root], case, snapshot)
-        if missed is not None:
-            return missed
-        items.append(body)
-    return items
+        item = _sized(body, case.steps[strategy.root], case, snapshot)
+        if isinstance(item, Miss):
+            return item
+        items.append(item.body)
+        slowest = max(slowest, item.latency_ms)
+    return Read(body=items, latency_ms=slowest)

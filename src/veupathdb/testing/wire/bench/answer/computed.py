@@ -12,13 +12,20 @@ from veupathdb.testing.wire.bench.answer.model import (
     AnswerRequest,
     CaseState,
     Miss,
+    Sized,
 )
-from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page, unordered
+from veupathdb.testing.wire.bench.evaluate import (
+    Answer,
+    evaluate,
+    latency_ms,
+    page,
+    unordered,
+)
 from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.inventory import Shape
 from veupathdb.testing.wire.bench.records import RecordId
 from veupathdb.testing.wire.bench.snapshot import Snapshot
-from veupathdb.testing.wire.bench.tree import Node, column_value, leaf_keys
+from veupathdb.testing.wire.bench.tree import Node, column_value
 from veupathdb.testing.wire.bench.wdk_bodies import (
     ReportConfig,
     ReportRequest,
@@ -237,11 +244,6 @@ def _report(shown: _Shown, config: ReportConfig, facts: FactStore) -> _Report | 
     )
 
 
-def _latency_ms(node: Node, facts: FactStore) -> float:
-    leaves = (facts.leaf(key) for key in leaf_keys(node))
-    return max((leaf.ms for leaf in leaves if leaf is not None), default=0.0)
-
-
 def _served(node: Node, sent: ReportRequest, facts: FactStore) -> Answered | Miss:
     view = _representative(sent)
     if isinstance(view, Miss):
@@ -260,7 +262,7 @@ def _served(node: Node, sent: ReportRequest, facts: FactStore) -> Answered | Mis
         body=report.model_dump_json(by_alias=True).encode(),
         content_type=_CONTENT_TYPE,
         set_cookies=_SET_COOKIES,
-        latency_ms=_latency_ms(node, facts),
+        latency_ms=latency_ms(node, facts),
     )
 
 
@@ -312,11 +314,13 @@ def answer(
     )
 
 
-def estimated_size(step_id: int, case: CaseState, snapshot: Snapshot) -> int | Miss:
+def estimated_size(step_id: int, case: CaseState, snapshot: Snapshot) -> Sized | Miss:
     tree = case.node(step_id)
     if isinstance(tree, Miss):
         return tree
     answer = evaluate(tree, snapshot.facts)
     if isinstance(answer, Missing):
         return Miss(reason=answer.what)
-    return answer.counts.display
+    return Sized(
+        size=answer.counts.display, latency_ms=latency_ms(tree, snapshot.facts)
+    )

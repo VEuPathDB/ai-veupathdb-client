@@ -16,6 +16,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     AnswerRequest,
     CaseState,
     Miss,
+    Sized,
 )
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.shapes import field_shape
@@ -49,6 +50,7 @@ GENE_VALUES = {"ids": "PF3D7_0100100"}
 STRATEGIES = f"{USER}/strategies"
 STEPS = f"{USER}/steps"
 COUNT_ONLY = {"pagination": {"offset": 0, "numRecords": 0}}
+SLOW_MS = 12_000
 NOT_FOUND = "Resource 'Strategy ID 1905002501' does not exist."
 
 
@@ -149,8 +151,8 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
 
 @pytest.fixture(autouse=True)
 def sized(monkeypatch: pytest.MonkeyPatch) -> None:
-    def seven(step_id: int, case: CaseState, snapshot: Snapshot) -> int:
-        return 7
+    def seven(step_id: int, case: CaseState, snapshot: Snapshot) -> Sized:
+        return Sized(size=7, latency_ms=float(SLOW_MS + step_id - STEP_ID_BASE))
 
     monkeypatch.setattr(computed, "estimated_size", seven)
 
@@ -375,6 +377,23 @@ def test_a_report_on_a_sized_step_unsizes_it_as_twenty_recorded_reads_show(
     assert "estimatedSize" not in step
     assert isinstance(listed, list)
     assert "estimatedSize" not in _object(listed[0])
+
+
+def test_a_read_that_carries_sizes_carries_their_slowest_latency(
+    snapshot: Snapshot,
+) -> None:
+    case = CaseState("a")
+    strategy, (root, *_) = _recorded_strategy(snapshot, case)
+
+    unsized = _answered(_send(snapshot, case, "GET", f"{STEPS}/{root}"))
+    read = _answered(_send(snapshot, case, "GET", f"{STRATEGIES}/{strategy}"))
+    listed = _answered(_send(snapshot, case, "GET", STRATEGIES))
+    sized = _answered(_send(snapshot, case, "GET", f"{STEPS}/{root}"))
+
+    slowest = float(SLOW_MS + max(case.steps) - STEP_ID_BASE)
+    assert unsized.latency_ms == 0.0
+    assert read.latency_ms == slowest
+    assert listed.latency_ms == sized.latency_ms == SLOW_MS + root - STEP_ID_BASE
 
 
 def test_the_case_tree_is_the_evaluator_node_of_the_root(snapshot: Snapshot) -> None:

@@ -17,6 +17,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     AnswerRequest,
     CaseState,
     Miss,
+    Sized,
 )
 from veupathdb.testing.wire.bench.facts import Leaf, UniverseRecord
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
@@ -646,7 +647,10 @@ def test_the_estimated_size_follows_a_step_edit(
     trees.held[7] = union.model_copy(update={"op": "MINUS"})
     after = computed.estimated_size(7, trees, snapshot)
 
-    assert (before, after) == (3, 1)
+    assert (before, after) == (
+        Sized(size=3, latency_ms=40.0),
+        Sized(size=1, latency_ms=40.0),
+    )
     assert computed.estimated_size(8, trees, snapshot) == Miss(reason="no step 8")
 
 
@@ -661,7 +665,7 @@ def test_an_estimated_size_over_a_missing_fact_is_a_miss(
 def test_estimated_size_counts_genes(snapshot: Snapshot, trees: Trees) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 
-    assert computed.estimated_size(7, trees, snapshot) == 3
+    assert computed.estimated_size(7, trees, snapshot) == Sized(size=3, latency_ms=40.0)
 
 
 def test_an_answer_carries_its_slowest_leafs_latency(
@@ -675,3 +679,15 @@ def test_an_answer_carries_its_slowest_leafs_latency(
 
     assert type(answered) is Answered
     assert answered.latency_ms == 40.0
+
+
+def test_a_size_carries_its_slowest_leafs_latency(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+
+    sized = computed.estimated_size(7, trees, snapshot)
+
+    assert type(sized) is Sized
+    assert sized.latency_ms == 40.0

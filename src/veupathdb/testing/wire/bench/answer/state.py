@@ -30,6 +30,7 @@ from veupathdb.testing.wire.bench.answer.state_json import (
     STRATEGY_LIST,
     STRATEGY_READ,
     TRANSCRIPT,
+    Read,
     list_json,
     members,
     step_json,
@@ -114,14 +115,24 @@ class _Call:
         except ValidationError:
             return Miss(reason=f"id {given} is not a number")
 
-    def answered(self, status: int, template: str, body: bytes) -> Answered | Miss:
+    def answered(
+        self, status: int, template: str, body: bytes, latency_ms: float = 0.0
+    ) -> Answered | Miss:
         method = self.request.method
         held = recorded(self.snapshot).template(method, template, status)
         if held is None:
             return Miss(reason=f"no recorded {status} of {method} {template}")
         return Answered(
-            status=status, body=body, content_type=held.exchange.content_type
+            status=status,
+            body=body,
+            content_type=held.exchange.content_type,
+            latency_ms=latency_ms,
         )
+
+    def read(self, template: str, read: Read | Miss) -> Answered | Miss:
+        if isinstance(read, Miss):
+            return read
+        return self.answered(200, template, compact(read.body), read.latency_ms)
 
     def created(self, template: str, minted: int) -> Answered | Miss:
         held = recorded(self.snapshot).template("POST", template, 200)
@@ -240,10 +251,7 @@ def _read_step(call: _Call) -> Answered | Miss:
     step = _step(call)
     if isinstance(step, Miss):
         return step
-    body = step_json(step, call.case, call.snapshot, "RUNNABLE")
-    if isinstance(body, Miss):
-        return body
-    return call.answered(200, STEP_READ, compact(body))
+    return call.read(STEP_READ, step_json(step, call.case, call.snapshot, "RUNNABLE"))
 
 
 def _edit_step(call: _Call) -> Answered | Miss:
@@ -356,17 +364,11 @@ def _read_strategy(call: _Call) -> Answered | Miss:
     strategy = _strategy(call)
     if not isinstance(strategy, StrategyRecord):
         return strategy
-    body = strategy_json(strategy, call.case, call.snapshot)
-    if isinstance(body, Miss):
-        return body
-    return call.answered(200, STRATEGY_READ, compact(body))
+    return call.read(STRATEGY_READ, strategy_json(strategy, call.case, call.snapshot))
 
 
 def _list_strategies(call: _Call) -> Answered | Miss:
-    items = list_json(call.case, call.snapshot)
-    if isinstance(items, Miss):
-        return items
-    return call.answered(200, STRATEGY_LIST, compact(items))
+    return call.read(STRATEGY_LIST, list_json(call.case, call.snapshot))
 
 
 def _patch_strategy(call: _Call) -> Answered | Miss:

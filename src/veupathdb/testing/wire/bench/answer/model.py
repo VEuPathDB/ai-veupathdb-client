@@ -56,6 +56,13 @@ class Answered(BaseModel):
     latency_ms: float = 0.0
 
 
+class Sized(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    size: int
+    latency_ms: float
+
+
 class Miss(BaseModel):
     model_config = ConfigDict(frozen=True)
 
