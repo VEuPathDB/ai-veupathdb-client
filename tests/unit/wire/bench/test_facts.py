@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from pyroaring import BitMap, FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Relation
@@ -161,3 +162,8 @@ def test_a_relation_write_that_fails_midway_stores_none(tmp_path: Path) -> None:
         store.commit()
         assert store.relation(1) is None
         assert store.relation(0) == [Relation(target=1, syntenic=False)]
+
+
+def test_a_relation_target_cannot_be_negative() -> None:
+    with pytest.raises(ValidationError):
+        Relation(target=-1, syntenic=False)

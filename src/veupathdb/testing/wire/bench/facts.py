@@ -6,7 +6,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.records import Counts, RecordId, RecordIndex
@@ -61,7 +61,7 @@ class Missing(BaseModel, frozen=True):
 
 
 class Relation(BaseModel, frozen=True):
-    target: int
+    target: int = Field(ge=0)
     syntenic: bool
 
 
