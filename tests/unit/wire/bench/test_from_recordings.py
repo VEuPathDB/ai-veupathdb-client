@@ -615,7 +615,7 @@ def test_a_representative_read_of_the_whole_view_makes_no_bits(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE, "viewFilters": REPRESENTATIVE},
-        _report(_transcripts(116, 0), 117, 116, view=116),
+        _report(_transcripts(116, 1), 117, 116, view=116),
     )
     wire.cassette()
 
