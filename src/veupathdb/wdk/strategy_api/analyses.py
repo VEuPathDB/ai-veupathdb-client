@@ -62,6 +62,13 @@ class AnalysisMixin(StrategyAPIBase):
         uid = await self._get_user_id(user_id)
         return await self.client.list_step_analyses(uid, step_id)
 
+    async def get_step_analysis(
+        self, step_id: int, analysis_id: int, user_id: str | None = None
+    ) -> WDKStepAnalysisConfig:
+        """Reads one analysis instance of a step, with its stable parameter values."""
+        uid = await self._get_user_id(user_id)
+        return await self.client.get_step_analysis(uid, step_id, analysis_id)
+
     async def _warmup_step(self, step_id: int) -> None:
         """Makes WDK compute the answer of a step before an analysis runs.
 

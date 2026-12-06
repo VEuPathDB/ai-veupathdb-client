@@ -567,6 +567,7 @@
     "WDKSearchResponse",
     "WDKSortSpec",
     "WDKStep",
+    "WDKStepAnalysisConfig",
     "WDKStepAnalysisType",
     "WDKStepAnalysisTypeResponse",
     "WDKStepTree",

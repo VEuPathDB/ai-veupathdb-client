@@ -1,5 +1,14 @@
 # Knowledge log
 
+## 2026-12-07 - 0.9.0b36: one step analysis is read with its parameters
+
+- `StrategyAPI.get_step_analysis(step_id, analysis_id)` reads
+  `GET /users/{userId}/steps/{stepId}/analyses/{analysisId}` (WDK
+  `StepAnalysisInstanceService.getStepAnalysisInstance`) into `WDKStepAnalysisConfig`: the
+  analysis name, its stable parameter values under `parameters` and the calculated `status`
+  ([endpoint surface](wdk/rest/endpoint-surface.md)). `veupathdb.wdk` publishes
+  `WDKStepAnalysisConfig`.
+
 ## 2026-12-05 - 0.9.0b34: a phyletic expression reads in taxa, and a clade means every genome
 
 - `summarize_expression(expression, tree)` (`veupathdb.domain.parameters`) gives the short

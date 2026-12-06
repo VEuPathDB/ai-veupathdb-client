@@ -1,0 +1,30 @@
+{
+  "provenance": {
+    "site": "plasmodb",
+    "host": "qa.plasmodb.org",
+    "recorded_at": "2026-10-18",
+    "source": "ai-wdk-mcp tests/unit/separation/fixtures/one_run_requests.json, exchange 52: the instance POST /users/1000001/steps/227274500/analyses answered",
+    "shape": "WDK StepAnalysisFormatter.getStepAnalysisInstanceJson, which GET /users/{userId}/steps/{stepId}/analyses/{analysisId} answers as well",
+    "edits": "description emptied; it is the site's HTML help text"
+  },
+  "body": {
+    "displayName": "Gene Ontology Enrichment",
+    "stepId": 227274500,
+    "analysisId": 200111380,
+    "description": "",
+    "shortDescription": "Find Gene Ontology terms that are enriched in your gene result.",
+    "parameters": {
+      "goAssociationsOntologies": "Molecular Function",
+      "organism": "Plasmodium falciparum 3D7",
+      "goSubset": "No",
+      "pValueCutoff": "0.05",
+      "goEvidenceCodes": "[\"Computed\",\"Curated\"]"
+    },
+    "validation": {
+      "level": "RUNNABLE",
+      "isValid": true
+    },
+    "analysisName": "go-enrichment",
+    "status": "CREATED"
+  }
+}

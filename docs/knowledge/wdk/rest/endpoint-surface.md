@@ -65,7 +65,8 @@ and the WDK service base returns 404 for it; its two forms are in
 | POST | `/users/{userId}/steps/{stepId}/analysis-types/{name}` | Revise analysis parameters, or refresh dependents | analysis form JSON | parameter state | unused |
 | GET | `/users/{userId}/steps/{stepId}/analyses` | Analysis instances on this step | - | instance list | `_analyses.py:list_step_analyses` |
 | POST | `/users/{userId}/steps/{stepId}/analyses` | Create an analysis instance | `{displayName, analysisName, parameters}` | instance | `_analyses.py:create_step_analysis` |
-| GET, PATCH, DELETE | `/users/{userId}/steps/{stepId}/analyses/{analysisId}` | Read, rename, remove an instance | - | instance | unused |
+| GET | `/users/{userId}/steps/{stepId}/analyses/{analysisId}` | Read one instance | - | instance: `{analysisId, stepId, analysisName, displayName, shortDescription, description, userNotes, status, parameters, validation}`, `parameters` a map of stable values (`StepAnalysisFormatter.getStepAnalysisInstanceJson`; the published `analyses/post-response.json` names a `formParams` of arrays, which the formatter does not write) | `_analyses.py:get_step_analysis` |
+| PATCH, DELETE | `/users/{userId}/steps/{stepId}/analyses/{analysisId}` | Rename, remove an instance | - | - | unused |
 | POST | `/users/{userId}/steps/{stepId}/analyses/{analysisId}/result` | Start the analysis run | `{}` | - | `_analyses.py:run_analysis_instance` |
 | GET | `/users/{userId}/steps/{stepId}/analyses/{analysisId}/result` | Fetch the finished result | - | analysis-defined, GO and pathway enrichment under `resultData` | `_analyses.py:get_analysis_result` |
 | GET | `/users/{userId}/steps/{stepId}/analyses/{analysisId}/result/status` | Poll run status | - | `{status}` | `_analyses.py:get_analysis_status` |

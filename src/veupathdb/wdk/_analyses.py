@@ -90,6 +90,15 @@ class AnalysisEndpoints:
         raw = await self.get(f"/users/{user_id}/steps/{step_id}/analyses")
         return _validate_list(raw, _ANALYSIS_SUMMARY_ADAPTER)
 
+    async def get_step_analysis(
+        self, user_id: str, step_id: int, analysis_id: int
+    ) -> WDKStepAnalysisConfig:
+        """Read one analysis instance: its name, parameters and run status."""
+        raw = await self.get(f"/users/{user_id}/steps/{step_id}/analyses/{analysis_id}")
+        return validate_response(
+            WDKStepAnalysisConfig, raw, f"WDK analysis instance {analysis_id}"
+        )
+
     async def create_step_analysis(
         self, user_id: str, step_id: int, payload: JSONObject
     ) -> WDKStepAnalysisConfig:
