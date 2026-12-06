@@ -99,6 +99,8 @@ CLASSES: Mapping[str, ShapeClass] = MappingProxyType(
         "POST /record-types/{rt}/searches/{s}/reports/standard": "computed",
         "POST /record-types/{rt}/searches/{s}/reports/aiExpression": "keyed",
         "POST /users/{u}/steps/{id}/reports/standard": "computed",
+        "POST /record-types/{rt}/searches/{s}/reports/attributesTabular": "computed",
+        "POST /users/{u}/steps/{id}/reports/attributesTabular": "computed",
         "GET /users/{u}/strategies/{id}": "state",
         "POST /users/{u}/steps": "state",
         "GET /record-types/{rt}/searches/{s}": "keyed",

@@ -129,3 +129,18 @@ def test_a_service_path_ending_in_app_is_not_the_site_page() -> None:
 
 def test_a_step_analysis_result_is_keyed() -> None:
     assert CLASSES["GET /users/{u}/steps/{id}/analyses/{a}/result"] == "keyed"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        (
+            "/plasmo.qa/service/record-types/transcript/searches/GenesByTaxon"
+            "/reports/attributesTabular"
+        ),
+        "/plasmo.qa/service/users/7/steps/8/reports/attributesTabular",
+    ],
+)
+def test_a_tabular_report_is_computed(path: str) -> None:
+    shape = shape_of("POST", path)
+    assert CLASSES[f"{shape.method} {shape.template}"] == "computed"
