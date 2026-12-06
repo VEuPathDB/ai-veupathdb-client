@@ -108,6 +108,88 @@ class ReportAnswer(_Wdk):
     records: list[ReportedRecord] = Field(default_factory=list)
 
 
+_NULL = "N/A"
+_CUT = 4000
+
+
+class TabularConfig(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, extra="forbid", frozen=True)
+
+    attributes: list[str]
+    include_header: Literal[True]
+    attachment_type: Literal["text", "plain"]
+
+    def _row(self, line: str) -> list[str]:
+        values = line.split("\t")
+        if len(values) != len(self.attributes):
+            message = (
+                f"a tabular row has {len(values)} columns,"
+                f" not the {len(self.attributes)} asked for"
+            )
+            raise ValueError(message)
+        return values
+
+    def rows(
+        self, body: bytes, required: frozenset[str]
+    ) -> list[dict[str, str | None]]:
+        missing = sorted(required - set(self.attributes))
+        if missing:
+            message = f"a tabular report lacks columns {missing}"
+            raise ValueError(message)
+        header, *lines = body.decode().splitlines()
+        self._row(header)
+        return [
+            {
+                name: None if value == _NULL else value
+                for name, value in zip(self.attributes, self._row(line), strict=True)
+            }
+            for line in lines
+        ]
+
+
+class TabularRequest(_Wdk):
+    report_config: TabularConfig
+
+
+class SearchTabularRequest(TabularRequest):
+    search_config: SentConfig
+
+
+class _TabularRecord(_Plain):
+    gene_source_id: str
+    source_id: str
+    project_id: str
+
+    def record(self) -> RecordId:
+        return RecordId(
+            gene=self.gene_source_id, transcript=self.source_id, project=self.project_id
+        )
+
+
+class UniverseRow(_TabularRecord):
+    organism: str
+
+
+class PairRow(_TabularRecord):
+    orthologs: str
+
+    def cut(self) -> bool:
+        return len(self.orthologs) == _CUT
+
+    def genes(self) -> list[str]:
+        return self.orthologs.split(",")
+
+
+UNIVERSE_COLUMNS = frozenset(UniverseRow.model_fields)
+PAIR_COLUMNS = frozenset(PairRow.model_fields)
+
+
+class TaxonParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    organism: Json[list[str]]
+
+
 class StepTreeWrite(_Wdk):
     step_tree: WDKStepTree | None = None
 

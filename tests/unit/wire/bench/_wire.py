@@ -61,6 +61,22 @@ class Recorder:
         response: object = None,
         status: int = 200,
     ) -> Exchange:
+        return self.add_raw(
+            method,
+            path,
+            body,
+            None if response is None else json.dumps(response).encode(),
+            status,
+        )
+
+    def add_raw(
+        self,
+        method: str,
+        path: str,
+        body: object,
+        response: bytes | None,
+        status: int = 200,
+    ) -> Exchange:
         exchange = Exchange.model_validate(
             {
                 "seq": len(self.exchanges),
@@ -71,9 +87,7 @@ class Recorder:
                 "credential": "registered",
                 "epoch": 0,
                 "status": status,
-                "response": None
-                if response is None
-                else self.store.put_body(json.dumps(response).encode()),
+                "response": None if response is None else self.store.put_body(response),
                 "ms": 12.0,
             }
         )

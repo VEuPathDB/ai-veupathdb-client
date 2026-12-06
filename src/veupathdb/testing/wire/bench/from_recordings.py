@@ -7,7 +7,13 @@ from typing import Literal
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing
+from veupathdb.testing.wire.bench.facts import (
+    FactStore,
+    Leaf,
+    Missing,
+    OrthologRead,
+    Relation,
+)
 from veupathdb.testing.wire.bench.inventory import Shape, shape_of
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.tree import (
@@ -17,15 +23,22 @@ from veupathdb.testing.wire.bench.tree import (
     OrthologNode,
 )
 from veupathdb.testing.wire.bench.wdk_bodies import (
+    PAIR_COLUMNS,
+    UNIVERSE_COLUMNS,
     BooleanParameters,
     OrthologParameters,
+    PairRow,
     ReportAnswer,
     ReportRequest,
     SearchDefinition,
     SearchReportRequest,
+    SearchTabularRequest,
     SentConfig,
     StepCreate,
     StepTreeWrite,
+    TabularRequest,
+    TaxonParameters,
+    UniverseRow,
     threshold_node,
 )
 from veupathdb.testing.wire.models import Cassette, Exchange
@@ -35,8 +48,17 @@ from veupathdb.wdk import WDKIdentifier, WDKStepTree
 _BOOLEAN = "boolean_question_"
 _TRANSCRIPT_BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
 _ORTHOLOGS = "GenesByOrthologs"
+_TAXON = "GenesByTaxon"
+_TRANSCRIPT = "transcript"
 _SUCCESS = range(200, 300)
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
+_STEP_TABULAR = Shape(
+    method="POST", template="/users/{u}/steps/{id}/reports/attributesTabular"
+)
+_SEARCH_TABULAR = Shape(
+    method="POST",
+    template="/record-types/{rt}/searches/{s}/reports/attributesTabular",
+)
 _DEFINITION = "/record-types/{rt}/searches/{s}"
 _TREE_WRITES = (
     Shape(method="POST", template="/users/{u}/strategies"),
@@ -285,6 +307,25 @@ class _Steps:
         operator = BooleanParameters.model_validate(spec.parameters).bq_operator
         return CombineNode(op=operator, left=left, right=right)
 
+    def ortholog_read(self, step: int) -> OrthologRead | None:
+        if self.kind(step) != "orthologs" or step in self._unsettled:
+            return None
+        primary, _ = self._inputs.get(step, (None, None))
+        if primary is None or primary in self._unsettled:
+            return None
+        leaf = self._specs.get(primary)
+        if leaf is None or leaf.search != _TAXON:
+            return None
+        sources = TaxonParameters.model_validate(leaf.parameters).organism
+        values = OrthologParameters.model_validate(self._specs[step].parameters)
+        if len(sources) != 1 or len(values.organism) != 1:
+            return None
+        return OrthologRead(
+            source=sources[0],
+            target=values.organism[0],
+            syntenic=values.is_syntenic == "yes",
+        )
+
     def _orthologs(self, step: int, spec: _Step) -> Node | Missing:
         primary, _ = self._inputs.get(step, (None, None))
         if primary is None:
@@ -323,6 +364,42 @@ def _read(
     facts.put_leaf(call.key(), leaf)
 
 
+def _put_universe(facts: FactStore, request: SearchTabularRequest, body: bytes) -> None:
+    organisms = TaxonParameters.model_validate(
+        request.search_config.parameters
+    ).organism
+    for values in request.report_config.rows(body, UNIVERSE_COLUMNS):
+        row = UniverseRow.model_validate(values)
+        if row.organism not in organisms:
+            message = f"a universe of {organisms} holds a transcript of {row.organism}"
+            raise ValueError(message)
+        i = facts.index.add(row.record())
+        facts.put_organism(i, row.organism)
+        for name, value in values.items():
+            if name not in UNIVERSE_COLUMNS:
+                facts.put_attribute(i, name, value)
+    for organism in organisms:
+        facts.put_universe(organism)
+
+
+def _put_pair(
+    facts: FactStore, read: OrthologRead, request: TabularRequest, body: bytes
+) -> bool:
+    rows = [
+        PairRow.model_validate(values)
+        for values in request.report_config.rows(body, PAIR_COLUMNS)
+    ]
+    if any(row.cut() for row in rows):
+        return False
+    relations: list[Relation] = []
+    for row in rows:
+        i = facts.index.add(row.record())
+        facts.put_organism(i, read.target)
+        relations.extend(Relation(gene=gene, target=i) for gene in row.genes())
+    facts.put_relations(read, relations)
+    return True
+
+
 def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> bool:
     body = seen.exchange.request_bytes()
     match seen.shape:
@@ -342,6 +419,24 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
                 parameters=searched.search_config.parameters,
             )
             _read(facts, call, searched, answer, seen.exchange)
+        case shape if shape == _SEARCH_TABULAR:
+            if (seen.slots["{rt}"], seen.slots["{s}"]) != (_TRANSCRIPT, _TAXON):
+                return False
+            _put_universe(
+                facts,
+                SearchTabularRequest.model_validate_json(body),
+                _response(store, seen.exchange),
+            )
+        case shape if shape == _STEP_TABULAR:
+            read = steps.ortholog_read(int(seen.slots["{id}"]))
+            if read is None:
+                return False
+            return _put_pair(
+                facts,
+                read,
+                TabularRequest.model_validate_json(body),
+                _response(store, seen.exchange),
+            )
         case _:
             return False
     return True

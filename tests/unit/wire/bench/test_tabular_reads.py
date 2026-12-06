@@ -1,0 +1,371 @@
+from pathlib import Path
+
+import pytest
+from pyroaring import FrozenBitMap
+from tests.unit.wire.bench._wire import (
+    PLASMO,
+    SERVICE,
+    USER,
+    Recorder,
+    report,
+)
+
+from veupathdb.testing.wire import Exchange, WireStore
+from veupathdb.testing.wire.bench.facts import FactStore, Missing, OrthologRead
+from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.reproduce import Verdict, reproduce
+
+PF = "Plasmodium falciparum 3D7"
+PV = "Plasmodium vivax P01"
+TAXON = "GenesByTaxon"
+UNIVERSE_COLUMNS = [
+    "gene_source_id",
+    "source_id",
+    "project_id",
+    "organism",
+    "tm_count",
+    "exon_count",
+]
+PAIR_COLUMNS = ["gene_source_id", "source_id", "project_id", "orthologs"]
+ORTHOLOGS = "GenesByOrthologs"
+
+
+def _text(header: list[str], rows: list[list[str]]) -> bytes:
+    lines = ["\t".join(header), *("\t".join(row) for row in rows)]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def _organisms(*organisms: str) -> str:
+    return "[" + ",".join(f'"{organism}"' for organism in organisms) + "]"
+
+
+def _tabular_config(columns: list[str]) -> dict[str, object]:
+    return {"attributes": columns, "includeHeader": True, "attachmentType": "text"}
+
+
+def _universe(
+    wire: Recorder,
+    organisms: list[str],
+    rows: list[list[str]],
+    columns: list[str] = UNIVERSE_COLUMNS,
+    search: str = TAXON,
+) -> Exchange:
+    header = ["Gene ID", "", "", "Organism", "# TM Domains", "# Exons"]
+    return wire.add_raw(
+        "POST",
+        f"{SERVICE}/record-types/transcript/searches/{search}/reports/attributesTabular",
+        {
+            "searchConfig": {"parameters": {"organism": _organisms(*organisms)}},
+            "reportConfig": _tabular_config(columns),
+        },
+        _text(header[: len(columns)], rows),
+    )
+
+
+PF_ROWS = [
+    ["PF3D7_0000001", "PF3D7_0000001.1", "PlasmoDB", PF, "2", "3"],
+    ["PF3D7_0000001", "PF3D7_0000001.2", "PlasmoDB", PF, "N/A", "1"],
+    ["PF3D7_0000002", "PF3D7_0000002.1", "PlasmoDB", PF, "0", "N/A"],
+]
+PV_ROWS = [
+    ["PVP01_0000001", "PVP01_0000001.1", "PlasmoDB", PV, "1", "1"],
+    ["PVP01_0000002", "PVP01_0000002.1", "PlasmoDB", PV, "4", "2"],
+]
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> WireStore:
+    return WireStore(tmp_path / "wire")
+
+
+def _facts(tmp_path: Path, store: WireStore) -> FactStore:
+    out = tmp_path / "facts.sqlite"
+    facts_from_wire(store, PLASMO, out)
+    return FactStore.open(out)
+
+
+def test_a_universe_read_places_every_transcript_and_its_columns(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    read = _universe(wire, [PF], PF_ROWS)
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.transcripts_in(PF) == FrozenBitMap([0, 1, 2])
+        assert facts.index.record(1).transcript == "PF3D7_0000001.2"
+        assert [facts.organism(i) for i in range(3)] == [PF, PF, PF]
+        assert facts.attribute(0, "tm_count") == "2"
+        assert facts.attribute(1, "tm_count") is None
+        assert facts.attribute(2, "exon_count") is None
+        assert facts.attribute(0, "organism") == Missing(what="attribute organism of 0")
+        assert facts.transcripts_in(PV) == Missing(what=f"record universe of {PV}")
+        assert facts.keyed(read.key()) == read.response
+
+
+def test_a_universe_of_two_organisms_marks_both(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PF, PV], PF_ROWS + PV_ROWS)
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.transcripts_in(PF) == FrozenBitMap([0, 1, 2])
+        assert facts.transcripts_in(PV) == FrozenBitMap([3, 4])
+
+
+def test_an_empty_universe_is_read_and_empty(tmp_path: Path, store: WireStore) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PV], [])
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.transcripts_in(PV) == FrozenBitMap()
+
+
+def test_a_universe_row_of_an_organism_not_asked_for_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PF], PF_ROWS + PV_ROWS)
+    wire.cassette()
+
+    with pytest.raises(ValueError, match=PV):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [PF_ROWS[0][:-1]],
+        [[*PF_ROWS[0], "7"]],
+    ],
+)
+def test_a_row_of_another_width_is_refused(
+    tmp_path: Path, store: WireStore, rows: list[list[str]]
+) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PF], rows)
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="columns"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_a_universe_read_without_the_organism_column_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PF], [row[:3] for row in PF_ROWS], UNIVERSE_COLUMNS[:3])
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="organism"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_a_tabular_report_of_another_search_is_ignored(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    read = _universe(wire, [PF], PF_ROWS, search="GenesByTransmembraneDomains")
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.keyed(read.key()) is None
+        assert facts.index.index_of("PF3D7_0000001.1") is None
+        assert facts.transcripts_in(PF) == Missing(what=f"record universe of {PF}")
+
+
+def _pair_strategy(
+    wire: Recorder,
+    source: list[str],
+    target: list[str],
+    syntenic: str = "no",
+    leaf: str = TAXON,
+) -> None:
+    wire.step(1, leaf, {"organism": _organisms(*source)})
+    wire.step(
+        2,
+        ORTHOLOGS,
+        {"gene_result": "", "organism": _organisms(*target), "isSyntenic": syntenic},
+    )
+    wire.add(
+        "POST",
+        f"{USER}/strategies",
+        {
+            "name": "pair",
+            "isSaved": False,
+            "stepTree": {"stepId": 2, "primaryInput": {"stepId": 1}},
+        },
+        {"id": 50},
+    )
+
+
+def _pair_read(wire: Recorder, rows: list[list[str]]) -> Exchange:
+    return wire.add_raw(
+        "POST",
+        f"{USER}/steps/2/reports/attributesTabular",
+        {"reportConfig": _tabular_config(PAIR_COLUMNS)},
+        _text(["Gene ID", "", "", "Input Ortholog(s)"], rows),
+    )
+
+
+PAIR_ROWS = [
+    ["PVP01_0000001", "PVP01_0000001.1", "PlasmoDB", "PF3D7_0000001,PF3D7_0000002"],
+    ["PVP01_0000002", "PVP01_0000002.1", "PlasmoDB", "PF3D7_0000001"],
+]
+PF_PV = OrthologRead(source=PF, target=PV, syntenic=False)
+
+
+def test_a_pair_read_stores_the_input_genes_behind_each_target(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _pair_strategy(wire, [PF], [PV])
+    read = _pair_read(wire, PAIR_ROWS)
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        first = facts.index.index_of("PVP01_0000001.1")
+        second = facts.index.index_of("PVP01_0000002.1")
+        assert (first, second) == (0, 1)
+        assert facts.organism(0) == PV
+        assert facts.organism(1) == PV
+        assert facts.relation(PF_PV, "PF3D7_0000001") == [0, 1]
+        assert facts.relation(PF_PV, "PF3D7_0000002") == [0]
+        assert facts.relation(PF_PV, "PF3D7_0000003") == []
+        syntenic = OrthologRead(source=PF, target=PV, syntenic=True)
+        assert facts.relation(syntenic, "PF3D7_0000001") is None
+        assert facts.keyed(read.key()) == read.response
+
+
+def test_a_syntenic_pair_read_is_its_own_read(tmp_path: Path, store: WireStore) -> None:
+    wire = Recorder(store)
+    _pair_strategy(wire, [PF], [PV], syntenic="yes")
+    _pair_read(wire, PAIR_ROWS[1:])
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        syntenic = OrthologRead(source=PF, target=PV, syntenic=True)
+        assert facts.relation(syntenic, "PF3D7_0000001") == [0]
+        assert facts.relation(PF_PV, "PF3D7_0000001") is None
+
+
+def test_a_cut_orthologs_value_leaves_the_pair_unread(
+    tmp_path: Path, store: WireStore
+) -> None:
+    cut = ",".join(f"PF3D7_{i:07d}" for i in range(300))[:4000]
+    wire = Recorder(store)
+    _pair_strategy(wire, [PF], [PV])
+    read = _pair_read(wire, [PAIR_ROWS[0], [*PAIR_ROWS[1][:3], cut]])
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert len(cut) == 4000
+        assert facts.relation(PF_PV, "PF3D7_0000001") is None
+        assert facts.index.index_of("PVP01_0000001.1") is None
+        assert facts.keyed(read.key()) is None
+
+
+def test_a_value_just_under_the_cut_is_stored(tmp_path: Path, store: WireStore) -> None:
+    genes = ",".join(f"PF3D7_{i:07d}" for i in range(300))[:3999]
+    wire = Recorder(store)
+    _pair_strategy(wire, [PF], [PV])
+    _pair_read(wire, [[*PAIR_ROWS[1][:3], genes]])
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.relation(PF_PV, "PF3D7_0000000") == [0]
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "leaf"),
+    [
+        ([PF, PV], [PV], TAXON),
+        ([PF], [PF, PV], TAXON),
+        ([PF], [PV], "GenesByTaxonGene"),
+    ],
+)
+def test_a_tabular_report_on_another_tree_is_ignored(
+    tmp_path: Path,
+    store: WireStore,
+    source: list[str],
+    target: list[str],
+    leaf: str,
+) -> None:
+    wire = Recorder(store)
+    _pair_strategy(wire, source, target, leaf=leaf)
+    read = _pair_read(wire, PAIR_ROWS)
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.keyed(read.key()) is None
+        assert facts.index.index_of("PVP01_0000001.1") is None
+
+
+def test_a_pair_read_without_the_orthologs_column_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _pair_strategy(wire, [PF], [PV])
+    wire.add_raw(
+        "POST",
+        f"{USER}/steps/2/reports/attributesTabular",
+        {"reportConfig": _tabular_config(PAIR_COLUMNS[:3])},
+        _text(["Gene ID", "", ""], [row[:3] for row in PAIR_ROWS]),
+    )
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="orthologs"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_a_tree_over_read_universes_and_a_read_pair_reproduces(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(TAXON)
+    _universe(wire, [PF], PF_ROWS)
+    _universe(wire, [PV], PV_ROWS)
+    _pair_strategy(wire, [PF], [PV])
+    wire.add(
+        "POST",
+        f"{USER}/steps/1/reports/standard",
+        {"reportConfig": {"attributes": ["primary_key"]}},
+        report([(row[0], row[1]) for row in PF_ROWS], 3, 2),
+    )
+    _pair_read(wire, PAIR_ROWS)
+    wire.add(
+        "POST",
+        f"{USER}/steps/2/reports/standard",
+        {"reportConfig": {"attributes": ["primary_key"]}},
+        report([(row[0], row[1]) for row in PV_ROWS], 2, 2),
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        verdicts = reproduce(store, PLASMO, facts)
+    assert verdicts == [
+        Verdict(
+            cassette="t/one",
+            seq=6,
+            kind="leaf_count",
+            outcome="equal",
+            detail="transcripts 3, genes 2",
+        ),
+        Verdict(
+            cassette="t/one",
+            seq=8,
+            kind="orthologs",
+            outcome="equal",
+            detail="transcripts 2, genes 2",
+        ),
+        Verdict(
+            cassette="t/one",
+            seq=8,
+            kind="step_ids",
+            outcome="equal",
+            detail="2 transcripts",
+        ),
+    ]
