@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, validate_call
-from pyroaring import FrozenBitMap
+from pyroaring import AbstractBitMap, FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, OrthologRead
 from veupathdb.testing.wire.bench.records import Counts
@@ -25,7 +25,18 @@ class Answer(BaseModel):
 
     bits: FrozenBitMap | None
     counts: Counts
-    order: list[int] | None
+    order: list[int] | Missing
+
+
+COLLATION_TIE = Missing(
+    what="record order under the site collation: two primary keys fold alike"
+)
+_TWO_GENES = Missing(what="record order of an input that names two genes")
+
+
+def collated_order(bits: AbstractBitMap, facts: FactStore) -> list[int] | Missing:
+    ranked = facts.index.primary_key_order(bits)
+    return COLLATION_TIE if ranked is None else ranked
 
 
 def _outside_genes_of(
@@ -143,7 +154,7 @@ class _Listed(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     reached: frozenset[int]
-    order: list[int] | None
+    order: list[int] | Missing
 
 
 def _gene_transcripts(gene: str, facts: FactStore) -> list[int] | Missing:
@@ -178,18 +189,22 @@ def _listed(node: IdListNode, facts: FactStore) -> _Listed | Missing:
             what="the record universes and alias tables of the site are not all read"
         )
     seen: set[int] = set()
-    order: list[int] | None = []
+    order: list[int] | Missing = []
     for element in node.ids:
         reached = _element(element, facts)
         if isinstance(reached, Missing):
             return reached
         new = FrozenBitMap(set(reached) - seen)
         seen.update(new)
-        ranked = facts.index.primary_key_order(new)
-        if ranked is None or len(facts.index.genes(new)) > 1:
-            order = None
-        elif order is not None:
-            order.extend(ranked)
+        if len(facts.index.genes(new)) > 1:
+            order = _TWO_GENES
+        match (order, collated_order(new, facts)):
+            case (list(), list() as ranked):
+                order.extend(ranked)
+            case (list(), Missing() as tied):
+                order = tied
+            case _:
+                pass
     return _Listed(reached=frozenset(seen), order=order)
 
 
@@ -218,27 +233,15 @@ def computed(node: Node | Missing) -> bool:
             return False
 
 
-def unordered(node: Node | Missing) -> Missing:
-    match node:
-        case LeafNode(key=key):
-            return Missing(what=f"record order of leaf {key}")
-        case IdListNode():
-            return Missing(what="record order of an input that names two genes")
-        case _:
-            return Missing(what="record order of the answer")
-
-
-def _order(node: Node, bits: FrozenBitMap, facts: FactStore) -> list[int] | None:
-    return facts.index.primary_key_order(bits) if computed(node) else None
-
-
 def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
     match node:
         case LeafNode():
             leaf = _stored(node.key, facts)
             if isinstance(leaf, Missing):
                 return leaf
-            return Answer(bits=leaf.bits, counts=leaf.counts, order=leaf.order)
+            unread = Missing(what=f"record order of leaf {node.key}")
+            order = unread if leaf.order is None else leaf.order
+            return Answer(bits=leaf.bits, counts=leaf.counts, order=order)
         case IdListNode():
             listed = _listed(node, facts)
             if isinstance(listed, Missing):
@@ -254,7 +257,7 @@ def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
             return Answer(
                 bits=bits,
                 counts=facts.index.counts(bits),
-                order=_order(node, bits, facts),
+                order=collated_order(bits, facts),
             )
 
 

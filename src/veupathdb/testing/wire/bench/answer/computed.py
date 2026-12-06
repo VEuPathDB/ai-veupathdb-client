@@ -19,7 +19,6 @@ from veupathdb.testing.wire.bench.evaluate import (
     evaluate,
     latency_ms,
     page,
-    unordered,
 )
 from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.inventory import Shape
@@ -149,7 +148,7 @@ def _representatives(bits: FrozenBitMap, facts: FactStore) -> FrozenBitMap | Mis
 def _shown(
     node: Node, answer: Answer, config: ReportConfig, facts: FactStore, *, view: bool
 ) -> _Shown | Miss:
-    order = unordered(node) if answer.order is None else answer.order
+    order = answer.order
     counts = answer.counts
     if not view:
         return _Shown(

@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page, unordered
+from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
 from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.from_recordings import (
     StepReport,
@@ -124,8 +124,8 @@ def page_of(
         return Missing(what=unserved)
     if request.representative_only():
         return Missing(what="representative transcript view of the answer")
-    if answer.order is None:
-        return unordered(report.tree)
+    if isinstance(answer.order, Missing):
+        return answer.order
     return page(answer.order, window.offset, window.num_records)
 
 

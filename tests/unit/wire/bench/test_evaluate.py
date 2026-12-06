@@ -32,6 +32,11 @@ _HAMMONDIA = "Hammondia hammondi strain H.H.34"
 _EIMERIA = "Eimeria tenella Houghton"
 
 
+COLLATION_TIE = Missing(
+    what="record order under the site collation: two primary keys fold alike"
+)
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> Iterator[FactStore]:
     with FactStore.open(tmp_path / "facts.sqlite") as facts:
@@ -157,7 +162,11 @@ def test_a_count_only_leaf_cannot_be_combined(store: FactStore) -> None:
         ),
     )
     alone = evaluate(LeafNode(key="counted"), store)
-    assert alone == Answer(bits=None, counts=Counts(total=117, display=116), order=None)
+    assert alone == Answer(
+        bits=None,
+        counts=Counts(total=117, display=116),
+        order=Missing(what="record order of leaf counted"),
+    )
     combined = evaluate(_combine("UNION", "full", "counted"), store)
     assert combined == Missing(what="bits of leaf counted")
 
@@ -335,7 +344,7 @@ def test_a_leaf_pages_in_its_stored_order(store: FactStore) -> None:
     answer = evaluate(LeafNode(key="full"), store)
     assert type(answer) is Answer
     order = answer.order
-    assert order is not None
+    assert isinstance(order, list)
     assert order == [2, 0, 1]
     assert page(order, 0, 2) == [2, 0]
     assert page(order, 1, 1) == [0]
@@ -353,7 +362,7 @@ def test_a_computed_node_pages_in_primary_key_order(store: FactStore) -> None:
     answer = evaluate(_combine("UNION", "left", "right"), store)
     assert type(answer) is Answer
     order = answer.order
-    assert order is not None
+    assert isinstance(order, list)
     assert order == [g1a, g1b, g10, g2]
     assert page(order, 1, 2) == [g1b, g10]
 
@@ -364,7 +373,7 @@ def test_a_page_refuses_negative_bounds(store: FactStore) -> None:
     answer = evaluate(LeafNode(key="full"), store)
     assert type(answer) is Answer
     order = answer.order
-    assert order is not None
+    assert isinstance(order, list)
     with pytest.raises(ValidationError):
         page(order, -1, 1)
     with pytest.raises(ValidationError):
@@ -593,7 +602,10 @@ def test_an_input_that_reaches_two_new_genes_has_no_order(store: FactStore) -> N
     answer = evaluate(_ids("SHARED"), store)
 
     assert type(answer) is Answer
-    assert (answer.counts, answer.order) == (Counts(total=2, display=2), None)
+    assert (answer.counts, answer.order) == (
+        Counts(total=2, display=2),
+        Missing(what="record order of an input that names two genes"),
+    )
 
 
 def test_an_id_list_is_missing_until_every_alias_table_is_read(
@@ -662,7 +674,7 @@ def test_transcripts_of_one_gene_that_fold_alike_have_no_order(
     answer = evaluate(_ids("G5"), store)
 
     assert type(answer) is Answer
-    assert answer.order is None
+    assert answer.order == COLLATION_TIE
     assert answer.counts == Counts(total=2, display=1)
 
 
@@ -674,7 +686,7 @@ def test_a_union_over_ids_that_fold_alike_has_no_order(store: FactStore) -> None
     answer = evaluate(_combine("UNION", "left", "right"), store)
 
     assert type(answer) is Answer
-    assert answer.order is None
+    assert answer.order == COLLATION_TIE
 
 
 def _timed(store: FactStore, key: str, ms: float) -> None:

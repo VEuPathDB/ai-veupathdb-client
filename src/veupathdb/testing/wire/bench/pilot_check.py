@@ -6,7 +6,12 @@ from typing import Literal
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.evaluate import Answer, computed, unread_pair
+from veupathdb.testing.wire.bench.evaluate import (
+    Answer,
+    collated_order,
+    computed,
+    unread_pair,
+)
 from veupathdb.testing.wire.bench.facts import FactStore, Missing, OrthologRead
 from veupathdb.testing.wire.bench.fill import FILL_LEFT, FillLeft
 from veupathdb.testing.wire.bench.plan import Plan
@@ -132,7 +137,7 @@ def _held_whole(
     answer = Answer(
         bits=bits,
         counts=facts.index.counts(bits),
-        order=facts.index.primary_key_order(bits),
+        order=collated_order(bits, facts),
     )
     window = Pagination.model_validate({"offset": 0, "numRecords": len(bits)})
     return page_of(one.report, answer, window)
