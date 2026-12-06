@@ -20,7 +20,7 @@ from tests.unit.wire.bench._wire import PLASMO
 
 from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.__main__ import main
-from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.facts import FactStore, OrthologRead
 from veupathdb.testing.wire.bench.fill import FillLeft
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.pilot_check import PilotReport, pilot_check
@@ -275,3 +275,66 @@ def test_the_command_exits_non_zero_on_leftovers(
     assert stopped.value.code == 1
     printed = capsys.readouterr().out.splitlines()
     assert printed[-1] == "pilot not clean: the fill left 1 on the account"
+
+
+def _empty_universe(tmp_path: Path, pair_read: bool) -> PilotReport:
+    dropped = ["bench/universe/1-", *(f"bench/pairs/0{at}-" for at in (2, 3, 6, 7))]
+    store = pilot_store(tmp_path, (EQUAL,), NONE_LEFT, dropped)
+    out = tmp_path / "facts.sqlite"
+    facts_from_wire(store, PLASMO, out)
+    plan = load_plan(WireStore(tmp_path / "plan"))
+    with FactStore.open(out) as facts:
+        facts.put_universe([PV], [])
+        if pair_read:
+            for syntenic in (True, False):
+                read = OrthologRead(source=PV, target=PV, syntenic=syntenic)
+                facts.put_relations(read, [])
+        return pilot_check(store, plan, PLASMO, facts)
+
+
+def test_an_empty_universe_without_its_pair_read_is_unmeasured(
+    tmp_path: Path,
+) -> None:
+    report = _empty_universe(tmp_path, pair_read=False)
+
+    read = f"{PV} -> {PV} syntenic=yes"
+    assert f"orthology {read}: outside, ortholog read missing: {read}" in (
+        report.lines()
+    )
+    assert (
+        f"the self pair {read} has no measured answer: ortholog read missing: {read}"
+    ) in report.problems()
+
+
+def test_an_empty_universe_with_its_pair_read_is_unmeasured(tmp_path: Path) -> None:
+    report = _empty_universe(tmp_path, pair_read=True)
+
+    empty = f"record universe of {PV} holds no genes"
+    assert f"orthology {PV} -> {PV} syntenic=no: outside, {empty}" in report.lines()
+    assert (
+        f"the self pair {PV} -> {PV} syntenic=no has no measured answer: {empty}"
+    ) in report.problems()
+
+
+def test_an_outside_page_of_another_kind_is_not_exempt(tmp_path: Path) -> None:
+    sorting = [{"attributeName": "gene", "direction": "ASC"}]
+    sorted_tree = EQUAL.model_copy(update={"sorting": sorting})
+
+    report = _report(tmp_path, (sorted_tree,))
+
+    assert (5, "page", "outside", "a page read under its own sorting") in _of(
+        report, _tree(0)
+    )
+    assert report.problems() == ["1 verdicts are outside"]
+
+
+def test_a_whole_read_is_ordered_against_the_records_qa_returned(
+    tmp_path: Path,
+) -> None:
+    short = EQUAL.model_copy(update={"recorded": [A2, B1, C1], "offset": 0})
+
+    lines = _report(tmp_path, (short,)).lines()
+
+    assert _order(lines)[0] == (
+        f"order of whole reads {RULE}: 2 match, 0 mismatch, 0 uninformative"
+    )

@@ -5,6 +5,7 @@ from tests.unit.wire.bench._wire import (
     GO,
     GO_VALUES,
     PLASMO,
+    REPRESENTATIVE,
     SERVICE,
     SIGNALP,
     SIGNALP_VALUES,
@@ -494,3 +495,21 @@ def _paged_leaf_after(store: WireStore, whole: object) -> None:
     _read(wire, 1, LEFT, 5, 4, whole)
     _read(wire, 1, LEFT[1:3], 5, 4, PAGE)
     wire.cassette()
+
+
+def test_a_representative_page_is_outside(tmp_path: Path, store: WireStore) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    _read(wire, 1, LEFT, 5, 4)
+    wire.add(
+        "POST",
+        f"{USER}/steps/1/reports/standard",
+        {"reportConfig": PAGE, "viewFilters": REPRESENTATIVE},
+        report(LEFT[1:3], 5, 4),
+    )
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        3, "page", "outside", "representative transcript view of the answer"
+    )

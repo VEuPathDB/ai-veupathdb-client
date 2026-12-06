@@ -333,22 +333,14 @@ def test_a_leaf_pages_in_its_stored_order(store: FactStore) -> None:
     _put_leaf(store, "full", [2, 0, 1])
     answer = evaluate(LeafNode(key="full"), store)
     assert type(answer) is Answer
-    assert page(answer, 0, 2, representative_only=False) == [2, 0]
-    assert page(answer, 1, 1, representative_only=False) == [0]
-    assert page(answer, 2, 5, representative_only=False) == [1]
-    assert page(answer, 3, 1, representative_only=False) == []
-
-
-def test_a_computed_node_cannot_be_paged(store: FactStore) -> None:
-    _add(store, ("G1", "G1.1"), ("G2", "G2.1"))
-    _put_leaf(store, "left", [0])
-    _put_leaf(store, "right", [1])
-    answer = evaluate(_combine("UNION", "left", "right"), store)
-    assert type(answer) is Answer
-    assert page(answer, 0, 1, representative_only=False) == Missing(
-        what="record order of the answer"
-    )
-    assert page(answer, 0, 0, representative_only=False) == []
+    order = answer.order
+    assert order is not None
+    assert order == [2, 0, 1]
+    assert page(order, 0, 2) == [2, 0]
+    assert page(order, 1, 1) == [0]
+    assert page(order, 2, 5) == [1]
+    assert page(order, 3, 1) == []
+    assert page(order, 0, 0) == []
 
 
 def test_a_page_refuses_negative_bounds(store: FactStore) -> None:
@@ -356,10 +348,12 @@ def test_a_page_refuses_negative_bounds(store: FactStore) -> None:
     _put_leaf(store, "full", [0])
     answer = evaluate(LeafNode(key="full"), store)
     assert type(answer) is Answer
+    order = answer.order
+    assert order is not None
     with pytest.raises(ValidationError):
-        page(answer, -1, 1, representative_only=False)
+        page(order, -1, 1)
     with pytest.raises(ValidationError):
-        page(answer, 0, -1, representative_only=False)
+        page(order, 0, -1)
 
 
 def test_a_tree_round_trips_through_json() -> None:
@@ -371,17 +365,6 @@ def test_a_tree_round_trips_through_json() -> None:
         ),
     )
     assert CombineNode.model_validate_json(tree.model_dump_json()) == tree
-
-
-def test_a_representative_view_page_is_a_miss(store: FactStore) -> None:
-    _add(store, ("G1", "G1.1"), ("G1", "G1.2"))
-    _put_leaf(store, "full", [0, 1])
-    answer = evaluate(LeafNode(key="full"), store)
-    assert type(answer) is Answer
-    assert page(answer, 0, 2, representative_only=True) == Missing(
-        what="representative transcript view of the answer"
-    )
-    assert page(answer, 0, 2, representative_only=False) == [0, 1]
 
 
 def _threshold(

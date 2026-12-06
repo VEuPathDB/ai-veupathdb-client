@@ -198,12 +198,17 @@ def _returned(read: OrthologRead, facts: FactStore) -> Returned | Missing:
     universe = facts.transcripts_in(read.source)
     if isinstance(universe, Missing):
         return universe
+    if not facts.pair_read(read):
+        return unread_pair(read, facts)
     genes = facts.index.genes(universe)
+    if not genes:
+        return Missing(what=f"record universe of {read.source} holds no genes")
     back = 0
-    for gene in sorted(genes):
+    for gene in genes:
         targets = facts.relation(read, gene)
         if targets is None:
-            return unread_pair(read, facts)
+            message = f"ortholog read {read.name()} lost its read marker"
+            raise ValueError(message)
         back += gene in facts.index.genes(FrozenBitMap(targets))
     return Returned(back=back, genes=len(genes))
 

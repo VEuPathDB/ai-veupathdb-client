@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, validate_call
 from pyroaring import FrozenBitMap
 
@@ -163,16 +165,6 @@ def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
 
 @validate_call
 def page(
-    answer: Answer,
-    offset: NonNegativeInt,
-    num_records: NonNegativeInt,
-    *,
-    representative_only: bool,
-) -> list[int] | Missing:
-    if representative_only:
-        return Missing(what="representative transcript view of the answer")
-    if num_records == 0:
-        return []
-    if answer.order is None:
-        return Missing(what="record order of the answer")
-    return answer.order[offset : offset + num_records]
+    order: Sequence[int], offset: NonNegativeInt, num_records: NonNegativeInt
+) -> list[int]:
+    return list(order[offset : offset + num_records])

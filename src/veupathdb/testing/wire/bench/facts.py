@@ -320,7 +320,7 @@ class FactStore:
     def put_relations(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
         self._check_targets(read, relations)
         key = read.key()
-        if self._read_marked(read):
+        if self.pair_read(read):
             held = self._db.execute(
                 "SELECT gene, target FROM relations"
                 " WHERE source = ? AND target_organism = ? AND syntenic = ?",
@@ -358,7 +358,7 @@ class FactStore:
         finally:
             self._db.execute("RELEASE relations")
 
-    def _read_marked(self, read: OrthologRead) -> bool:
+    def pair_read(self, read: OrthologRead) -> bool:
         marker = self._db.execute(
             "SELECT 1 FROM ortholog_reads"
             " WHERE source = ? AND target = ? AND syntenic = ?",
@@ -382,7 +382,7 @@ class FactStore:
 
     def relation(self, read: OrthologRead, gene: str) -> list[int] | None:
         key = read.key()
-        if not self._read_marked(read):
+        if not self.pair_read(read):
             return None
         rows = self._db.execute(
             "SELECT target FROM relations WHERE source = ? AND target_organism = ?"

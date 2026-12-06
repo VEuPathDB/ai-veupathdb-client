@@ -133,9 +133,9 @@ def computed(node: Node | Missing) -> bool:
 
 
 def _unordered(node: Node | Missing) -> Missing:
+    if computed(node):
+        return COMPUTED_ORDER
     match node:
-        case CombineNode() | OrthologNode():
-            return COMPUTED_ORDER
         case LeafNode(key=key):
             return Missing(what=f"record order of leaf {key}")
         case _:
@@ -148,12 +148,11 @@ def page_of(
     request = report.request
     if request.report_config.sorting:
         return Missing(what="a page read under its own sorting")
-    representative = request.representative_only()
-    if answer.order is None and not representative:
+    if request.representative_only():
+        return Missing(what="representative transcript view of the answer")
+    if answer.order is None:
         return _unordered(report.tree)
-    return page(
-        answer, window.offset, window.num_records, representative_only=representative
-    )
+    return page(answer.order, window.offset, window.num_records)
 
 
 def _page(

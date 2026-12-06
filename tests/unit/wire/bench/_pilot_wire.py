@@ -88,6 +88,7 @@ class PilotTree(BaseModel):
     node: PlannedNode
     recorded: list[tuple[str, str]]
     offset: int
+    sorting: list[dict[str, str]] = []
 
 
 EQUAL = PilotTree(
@@ -222,6 +223,7 @@ def _tree_read(tree: PilotTree, exchange: Exchange) -> tuple[Exchange, bytes]:
         "reportConfig": {
             "attributes": ["primary_key"],
             "pagination": {"offset": tree.offset, "numRecords": pagination.numRecords},
+            "sorting": tree.sorting,
         }
     }
     return exchange.model_copy(update={"body": json.dumps(sent)}), json.dumps(
