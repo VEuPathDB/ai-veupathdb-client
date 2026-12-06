@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
 import tempfile
-from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import TracebackType
@@ -31,17 +29,44 @@ class SnapshotInput(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     sha: str
-    builds: dict[int, int]
+    build: int
+    assumed: bool
 
 
 class SnapshotManifest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     host: str
+    build: int
     inputs: list[SnapshotInput]
     keyed: int
     superseded: int
     sha: str
+
+
+class _Sealed(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    host: str
+    build: int
+    inputs: list[SnapshotInput]
+    keyed: int
+    superseded: int
+    facts: str
+    keyed_store: str
+
+    @classmethod
+    def of(cls, manifest: SnapshotManifest, facts: str, keyed_store: str) -> _Sealed:
+        return cls.model_validate(
+            {
+                **manifest.model_dump(exclude={"sha"}),
+                "facts": facts,
+                "keyed_store": keyed_store,
+            }
+        )
+
+    def sha(self) -> str:
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
 
 class _Answer(BaseModel):
@@ -106,6 +131,13 @@ class Snapshot:
         )
         self.keyed = keyed_store(root)
         self.facts = FactStore.open(root / FACTS)
+        sealed = _Sealed.of(
+            self.manifest, self.facts.digest(), store_sha(WireStore(root / KEYED))
+        )
+        if sealed.sha() != self.manifest.sha:
+            self.facts.close()
+            message = f"the snapshot at {root} does not match its manifest sha"
+            raise SnapshotRefusedError(message)
 
     def close(self) -> None:
         self.facts.close()
@@ -131,13 +163,34 @@ def store_sha(store: WireStore) -> str:
     return digest.hexdigest()
 
 
-def _builds(store: WireStore, host: str) -> dict[int, int]:
-    builds = Counter(
-        cassette.header.builds[host]
-        for cassette in store.cassettes()
-        if host in cassette.header.builds
+def _input(store: WireStore, host: str, assume: int | None) -> SnapshotInput:
+    named = sorted(
+        {
+            cassette.header.builds[host]
+            for cassette in store.cassettes()
+            if host in cassette.header.builds
+        }
     )
-    return dict(sorted(builds.items()))
+    sha = store_sha(store)
+    if len(named) > 1:
+        builds = ", ".join(str(build) for build in named)
+        message = f"the input {store.root} names builds {builds} for {host}"
+        raise SnapshotRefusedError(message)
+    if named:
+        return SnapshotInput(sha=sha, build=named[0], assumed=False)
+    if assume is None:
+        message = f"the input {store.root} names no build for {host}; assume one"
+        raise SnapshotRefusedError(message)
+    return SnapshotInput(sha=sha, build=assume, assumed=True)
+
+
+def _one_build(inputs: Sequence[SnapshotInput]) -> int:
+    builds = sorted({one.build for one in inputs})
+    if len(builds) != 1:
+        named = " and ".join(str(build) for build in builds)
+        message = f"the inputs are on builds {named}"
+        raise SnapshotRefusedError(message)
+    return builds[0]
 
 
 def _keyed_on(exchange: Exchange, host: str) -> bool:
@@ -201,53 +254,38 @@ def _write_keyed(held: list[_Held], root: Path) -> WireStore:
     return target
 
 
-def _sealed(
-    host: str,
-    inputs: list[SnapshotInput],
-    keyed: int,
-    superseded: int,
-    contents: dict[str, str],
+def _build(
+    stores: Sequence[WireStore], host: str, root: Path, assume: int | None
 ) -> SnapshotManifest:
-    sealed = {
-        "host": host,
-        "inputs": [one.model_dump(mode="json") for one in inputs],
-        "keyed": keyed,
-        "superseded": superseded,
-        **contents,
-    }
-    text = json.dumps(sealed, sort_keys=True, separators=(",", ":"))
-    return SnapshotManifest(
-        host=host,
-        inputs=inputs,
-        keyed=keyed,
-        superseded=superseded,
-        sha=hashlib.sha256(text.encode()).hexdigest(),
-    )
-
-
-def _build(stores: Sequence[WireStore], host: str, root: Path) -> SnapshotManifest:
+    inputs = [_input(store, host, assume) for store in stores]
+    build = _one_build(inputs)
     held, superseded = _keyed(stores, host)
     keyed = _write_keyed(held, root / KEYED)
     for store in stores:
         facts_from_wire(store, host, root / FACTS)
     with FactStore.open(root / FACTS) as facts:
         facts_sha = facts.digest()
-    manifest = _sealed(
-        host,
-        [
-            SnapshotInput(sha=store_sha(store), builds=_builds(store, host))
-            for store in stores
-        ],
-        len(held),
-        superseded,
-        {"facts": facts_sha, "keyedStore": store_sha(keyed)},
+    sealed = _Sealed(
+        host=host,
+        build=build,
+        inputs=inputs,
+        keyed=len(held),
+        superseded=superseded,
+        facts=facts_sha,
+        keyed_store=store_sha(keyed),
+    )
+    manifest = SnapshotManifest.model_validate(
+        {**sealed.model_dump(exclude={"facts", "keyed_store"}), "sha": sealed.sha()}
     )
     (root / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n")
     return manifest
 
 
 def write_snapshot(
-    stores: Sequence[WireStore], host: str, out: Path
+    stores: Sequence[WireStore],
+    host: str,
+    out: Path,
+    assume_build: int | None = None,
 ) -> SnapshotManifest:
     if out.exists():
         message = f"{out} already exists; a snapshot is written once"
@@ -255,7 +293,7 @@ def write_snapshot(
     out.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
     try:
-        manifest = _build(stores, host, scratch)
+        manifest = _build(stores, host, scratch, assume_build)
     except BaseException:
         shutil.rmtree(scratch)
         raise

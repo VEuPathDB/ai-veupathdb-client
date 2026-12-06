@@ -40,7 +40,7 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
     wire = Recorder(store)
     wire.add("GET", CATALOG, response=[{"urlSegment": "GenesByTaxon"}])
     wire.cassette()
-    write_snapshot([store], PLASMO, tmp_path / "snap")
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
     with Snapshot(tmp_path / "snap") as opened:
         yield opened
 

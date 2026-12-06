@@ -94,6 +94,7 @@ def _parser() -> argparse.ArgumentParser:
     snapshotting.add_argument("--wire", type=Path, action="append", required=True)
     snapshotting.add_argument("--site", required=True)
     snapshotting.add_argument("--out", type=Path, required=True)
+    snapshotting.add_argument("--assume-build", type=int, default=None)
     filling = commands.add_parser("bench-fill")
     filling.add_argument("--plan", type=Path, required=True)
     filling.add_argument("--out", type=Path, required=True)
@@ -131,7 +132,7 @@ def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore
 def _snapshot(args: argparse.Namespace) -> None:
     stores = [WireStore(wire) for wire in args.wire]
     try:
-        manifest = write_snapshot(stores, args.site, args.out)
+        manifest = write_snapshot(stores, args.site, args.out, args.assume_build)
     except ValueError as error:
         raise SystemExit(str(error)) from error
     sys.stdout.write(

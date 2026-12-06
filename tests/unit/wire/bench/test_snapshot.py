@@ -24,6 +24,7 @@ from veupathdb.testing.wire.bench.snapshot import (
     FACTS,
     KEYED,
     MANIFEST,
+    Snapshot,
     SnapshotManifest,
     SnapshotRefusedError,
     keyed_store,
@@ -35,13 +36,19 @@ RECORD_TYPE = f"{SERVICE}/record-types/transcript"
 COUNT_ONLY = {"pagination": {"offset": 0, "numRecords": 0}}
 
 
-def _write(store: WireStore, recorder: Recorder, name: str, at_hours: int = 0) -> None:
+def _write(
+    store: WireStore,
+    recorder: Recorder,
+    name: str,
+    at_hours: int = 0,
+    builds: dict[str, int] | None = None,
+) -> None:
     store.write_cassette(
         Cassette(
             header=CassetteHeader(
                 cassette=name,
                 recorded_at=RECORDED_AT + timedelta(hours=at_hours),
-                builds={PLASMO: 72},
+                builds={PLASMO: 72} if builds is None else builds,
             ),
             exchanges=recorder.exchanges,
         )
@@ -138,7 +145,8 @@ def test_the_snapshot_sha_is_stable(tmp_path: Path) -> None:
     one = _manifest(tmp_path / "one")
     assert one == _manifest(tmp_path / "two")
     assert one.host == PLASMO
-    assert [read.builds for read in one.inputs] == [{72: 2}]
+    assert one.build == 72
+    assert [(read.build, read.assumed) for read in one.inputs] == [(72, False)]
     assert len(one.sha) == 64
 
 
@@ -245,3 +253,87 @@ def test_the_command_exits_with_the_refusal(tmp_path: Path) -> None:
                 str(tmp_path / "snap"),
             ]
         )
+
+
+def _on_build(root: Path, builds: dict[str, int], name: str = "t/b") -> WireStore:
+    store = WireStore(root)
+    wire = Recorder(store)
+    wire.add("GET", RECORD_TYPE, response=["transcript"])
+    _write(store, wire, name, builds=builds)
+    return store
+
+
+def test_inputs_on_two_builds_are_refused(tmp_path: Path) -> None:
+    first = _input(tmp_path / "a", [])
+    second = _on_build(tmp_path / "b", {PLASMO: 73})
+
+    with pytest.raises(SnapshotRefusedError, match="builds 72 and 73"):
+        write_snapshot([first, second], PLASMO, tmp_path / "snap")
+
+
+def test_an_input_that_names_two_builds_is_refused(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [])
+    _on_build(tmp_path / "a", {PLASMO: 73})
+
+    with pytest.raises(SnapshotRefusedError, match="names builds 72, 73"):
+        write_snapshot([store], PLASMO, tmp_path / "snap")
+
+
+def test_an_input_without_a_build_needs_an_assumed_build(tmp_path: Path) -> None:
+    store = _on_build(tmp_path / "a", {})
+
+    with pytest.raises(SnapshotRefusedError, match="names no build"):
+        write_snapshot([store], PLASMO, tmp_path / "snap")
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+
+    manifest = _manifest(tmp_path / "snap")
+    assert manifest.build == 72
+    assert [(read.build, read.assumed) for read in manifest.inputs] == [(72, True)]
+
+
+def test_an_assumed_build_must_agree_with_a_named_one(tmp_path: Path) -> None:
+    named = _input(tmp_path / "a", [])
+    unnamed = _on_build(tmp_path / "b", {})
+
+    with pytest.raises(SnapshotRefusedError, match="builds 72 and 73"):
+        write_snapshot([named, unnamed], PLASMO, tmp_path / "snap", assume_build=73)
+
+
+def test_an_assumed_build_changes_the_sha(tmp_path: Path) -> None:
+    store = _on_build(tmp_path / "a", {})
+    write_snapshot([store], PLASMO, tmp_path / "one", assume_build=72)
+    write_snapshot([store], PLASMO, tmp_path / "two", assume_build=73)
+
+    assert _manifest(tmp_path / "one").sha != _manifest(tmp_path / "two").sha
+
+
+def test_a_snapshot_changed_after_writing_is_refused_on_open(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+    with Snapshot(tmp_path / "snap") as opened:
+        assert opened.manifest.sha == _manifest(tmp_path / "snap").sha
+    with FactStore.open(tmp_path / "snap" / FACTS) as facts:
+        facts.put_alias("PF3D7_X", "PF3D7_0100100")
+
+    with pytest.raises(SnapshotRefusedError, match="does not match its manifest"):
+        Snapshot(tmp_path / "snap")
+
+
+def test_the_command_takes_an_assumed_build(tmp_path: Path) -> None:
+    store = _on_build(tmp_path / "a", {})
+
+    main(
+        [
+            "bench-snapshot",
+            "--wire",
+            str(store.root),
+            "--site",
+            PLASMO,
+            "--out",
+            str(tmp_path / "snap"),
+            "--assume-build",
+            "72",
+        ]
+    )
+
+    assert _manifest(tmp_path / "snap").inputs[0].assumed
