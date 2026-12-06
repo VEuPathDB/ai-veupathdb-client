@@ -218,10 +218,17 @@ def _create_step(call: _Call) -> Answered | Miss:
     sent = _parsed(_StepCreate, call)
     if isinstance(sent, Miss):
         return sent
+    parameters = sent.search_config.parameters
+    refused = recorded(call.snapshot).refusal(sent.search_name, parameters)
+    if refused is not None:
+        return Answered(
+            status=refused.exchange.status,
+            body=refused.body,
+            content_type=refused.exchange.content_type,
+        )
     record_type = _record_type(sent.search_name, call.snapshot)
     if isinstance(record_type, Miss):
         return record_type
-    parameters = sent.search_config.parameters
     form = _form(sent.search_name, record_type, parameters, call.snapshot)
     if isinstance(form, Miss):
         return form

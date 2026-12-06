@@ -51,6 +51,11 @@ STRATEGIES = f"{USER}/strategies"
 STEPS = f"{USER}/steps"
 COUNT_ONLY = {"pagination": {"offset": 0, "numRecords": 0}}
 SLOW_MS = 12_000
+GO_REFUSED = {**GO_BASE, "organism": '["Haemoproteidae"]'}
+REFUSED = (
+    b'{"level":"SEMANTIC","isValid":false,"errors":{"general":[],"byKey":'
+    b'{"organism":["Number of selected values (0) is not allowed."]}}}'
+)
 NOT_FOUND = "Resource 'Strategy ID 1905002501' does not exist."
 
 
@@ -131,6 +136,13 @@ def _recorded_state(wire: Recorder) -> None:
     wire.add("DELETE", f"{STRATEGIES}/214698000", status=204)
     for method in ("GET", "DELETE"):
         wire.add_raw(method, f"{STRATEGIES}/1905002501", None, NOT_FOUND.encode(), 404)
+    wire.add_raw(
+        "POST",
+        STEPS,
+        {"searchName": GO, "searchConfig": {"parameters": GO_REFUSED}},
+        REFUSED,
+        422,
+    )
 
 
 @pytest.fixture
@@ -605,6 +617,27 @@ def test_a_dataset_maps_its_ids_through_aliases(snapshot: Snapshot) -> None:
     assert "PF3D7_9999999" in _missed(unknown)
 
 
+def test_a_step_create_wdk_refused_replays_the_recorded_refusal(
+    snapshot: Snapshot,
+) -> None:
+    case = CaseState("a")
+    sent = {"searchName": GO, "searchConfig": {"parameters": GO_REFUSED}}
+    named = {**sent, "customName": "Target"}
+    other = {
+        "searchName": GO,
+        "searchConfig": {"parameters": {**GO_REFUSED, "go_term_slim": "Yes"}},
+    }
+
+    refused = _answered(_send(snapshot, case, "POST", STEPS, sent))
+    renamed = _answered(_send(snapshot, case, "POST", STEPS, named))
+    unjudged = _send(snapshot, case, "POST", STEPS, other)
+
+    assert (refused.status, refused.body) == (422, REFUSED)
+    assert (renamed.status, renamed.body) == (422, REFUSED)
+    assert "is not in the snapshot" in _missed(unjudged)
+    assert case.steps == {}
+
+
 def test_a_leaf_the_snapshot_cannot_answer_is_a_miss(snapshot: Snapshot) -> None:
     case = CaseState("a")
     body = {"searchName": GO, "searchConfig": {"parameters": GO_BASE}}
@@ -707,7 +740,11 @@ def test_another_user_is_a_miss(snapshot: Snapshot) -> None:
 
 def test_a_seed_applies_recorded_writes_under_minted_ids(snapshot: Snapshot) -> None:
     case = CaseState("a")
-    created = [e for e in snapshot.state if e.method == "POST" and e.path == STEPS]
+    created = [
+        e
+        for e in snapshot.state
+        if e.method == "POST" and e.path == STEPS and e.status == 200
+    ]
     seeded = [
         e
         for e in snapshot.state
@@ -735,3 +772,22 @@ def test_a_seed_whose_answer_is_not_in_the_snapshot_is_a_miss(
 
     assert missed is not None
     assert "not in the snapshot" in missed.reason
+
+
+def test_a_refusal_of_a_body_the_family_cannot_key_is_not_replayed(
+    tmp_path: Path,
+) -> None:
+    store = WireStore(tmp_path / "wire")
+    wire = Recorder(store)
+    weighted = {"parameters": GO_REFUSED, "wdkWeight": 5}
+    wire.add_raw(
+        "POST", STEPS, {"searchName": GO, "searchConfig": weighted}, REFUSED, 422
+    )
+    wire.cassette()
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
+    sent = {"searchName": GO, "searchConfig": {"parameters": GO_REFUSED}}
+
+    with Snapshot(tmp_path / "snap") as opened:
+        missed = _send(opened, CaseState("a"), "POST", STEPS, sent)
+
+    assert "record type of search" in _missed(missed)

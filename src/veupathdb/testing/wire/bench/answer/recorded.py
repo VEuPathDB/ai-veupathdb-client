@@ -3,15 +3,18 @@ from __future__ import annotations
 import json
 from weakref import WeakKeyDictionary
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from pydantic.alias_generators import to_camel
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot
+from veupathdb.testing.wire.bench.wdk_bodies import StepCreate
 from veupathdb.testing.wire.models import Exchange
 
 _DEFINITION = "/record-types/{rt}/searches/{s}"
+_STEPS = "/users/{u}/steps"
+_REFUSED = range(400, 500)
 _EMPTY = frozenset({b"", b"[]"})
 _NO_CONTENT = 204
 _JSON: TypeAdapter[JSONValue] = TypeAdapter(JSONValue)
@@ -53,11 +56,17 @@ class Template(BaseModel):
         return self.exchange.path.rstrip("/").rsplit("/", 1)[-1]
 
 
+def _refused_key(search: str, parameters: dict[str, str]) -> str:
+    return json.dumps([search, parameters], sort_keys=True)
+
+
 class Recorded:
     def __init__(self, snapshot: Snapshot) -> None:
         self._templates: dict[tuple[str, str, int], Template] = {}
+        self._refusals: dict[str, Template] = {}
         for exchange in snapshot.state:
             body = snapshot.state.body(exchange) or b""
+            self._refusal(exchange, body)
             if body.strip() in _EMPTY and exchange.status != _NO_CONTENT:
                 continue
             shape = shape_of(exchange.method, exchange.path)
@@ -75,8 +84,24 @@ class Recorded:
             held = _DefinitionBody.model_validate_json(snapshot.keyed.body(exchange))
             self.definitions[held.search_data.url_segment] = held.search_data
 
+    def _refusal(self, exchange: Exchange, body: bytes) -> None:
+        shape = shape_of(exchange.method, exchange.path)
+        if (shape.method, shape.template) != ("POST", _STEPS):
+            return
+        if exchange.status not in _REFUSED:
+            return
+        try:
+            sent = StepCreate.model_validate_json(exchange.request_bytes())
+        except ValidationError:
+            return
+        key = _refused_key(sent.search_name, sent.search_config.parameters)
+        self._refusals[key] = Template(exchange=exchange, body=body)
+
     def template(self, method: str, template: str, status: int) -> Template | None:
         return self._templates.get((method, template, status))
+
+    def refusal(self, search: str, parameters: dict[str, str]) -> Template | None:
+        return self._refusals.get(_refused_key(search, parameters))
 
 
 _HELD: WeakKeyDictionary[Snapshot, Recorded] = WeakKeyDictionary()
