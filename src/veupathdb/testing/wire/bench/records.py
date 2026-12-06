@@ -25,6 +25,7 @@ class RecordIndex:
     ) -> None:
         self._records: list[RecordId] = []
         self._by_transcript: dict[str, int] = {}
+        self._by_gene: dict[str, list[int]] = {}
         for record in records:
             self._append(record)
         self._on_add = on_add
@@ -33,6 +34,7 @@ class RecordIndex:
         i = len(self._records)
         self._records.append(record)
         self._by_transcript[record.transcript] = i
+        self._by_gene.setdefault(record.gene, []).append(i)
         return i
 
     def add(self, record: RecordId) -> int:
@@ -49,6 +51,9 @@ class RecordIndex:
 
     def index_of(self, transcript: str) -> int | None:
         return self._by_transcript.get(transcript)
+
+    def transcripts_of(self, gene: str) -> list[int]:
+        return list(self._by_gene.get(gene, ()))
 
     def record(self, i: int) -> RecordId:
         return self._records[i]

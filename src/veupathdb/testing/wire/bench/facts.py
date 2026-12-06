@@ -36,10 +36,14 @@ CREATE TABLE IF NOT EXISTS leaves (
     ms REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS relations (
-    source INTEGER NOT NULL,
-    target INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    target_gene TEXT NOT NULL,
+    organism TEXT NOT NULL,
     syntenic INTEGER NOT NULL,
-    PRIMARY KEY (source, target)
+    PRIMARY KEY (source, target_gene)
+);
+CREATE TABLE IF NOT EXISTS universes (
+    organism TEXT PRIMARY KEY
 );
 CREATE TABLE IF NOT EXISTS keyed (
     exchange_key TEXT PRIMARY KEY,
@@ -51,7 +55,7 @@ CREATE TABLE IF NOT EXISTS aliases (
 );
 """
 
-_NO_TARGET = -1
+_READ_MARKER = ""
 _PARAMETERS = TypeAdapter(dict[str, str])
 _ORDER = TypeAdapter(list[int])
 
@@ -61,7 +65,8 @@ class Missing(BaseModel, frozen=True):
 
 
 class Relation(BaseModel, frozen=True):
-    target: int = Field(ge=0)
+    target_gene: str = Field(min_length=1)
+    organism: str
     syntenic: bool
 
 
@@ -189,18 +194,19 @@ class FactStore:
         value: str | None = row[0]
         return value
 
-    def put_relations(self, source: int, relations: Sequence[Relation]) -> None:
-        rows = [(source, _NO_TARGET, False)] + [
-            (source, relation.target, relation.syntenic) for relation in relations
+    def put_relations(self, gene: str, relations: Sequence[Relation]) -> None:
+        rows = [(gene, _READ_MARKER, _READ_MARKER, False)] + [
+            (gene, relation.target_gene, relation.organism, relation.syntenic)
+            for relation in relations
         ]
         if not self._db.in_transaction:
             self._db.execute("BEGIN")
         self._db.execute("SAVEPOINT relations")
         try:
-            self._db.execute("DELETE FROM relations WHERE source = ?", (source,))
+            self._db.execute("DELETE FROM relations WHERE source = ?", (gene,))
             self._db.executemany(
-                "INSERT OR REPLACE INTO relations (source, target, syntenic)"
-                " VALUES (?, ?, ?)",
+                "INSERT INTO relations (source, target_gene, organism, syntenic)"
+                " VALUES (?, ?, ?, ?)",
                 rows,
             )
         except BaseException:
@@ -209,18 +215,30 @@ class FactStore:
         finally:
             self._db.execute("RELEASE relations")
 
-    def relation(self, source: int) -> list[Relation] | None:
+    def relation(self, gene: str) -> list[Relation] | None:
         rows = self._db.execute(
-            "SELECT target, syntenic FROM relations WHERE source = ? ORDER BY target",
-            (source,),
+            "SELECT target_gene, organism, syntenic FROM relations"
+            " WHERE source = ? ORDER BY target_gene",
+            (gene,),
         ).fetchall()
         if not rows:
             return None
         return [
-            Relation(target=target, syntenic=bool(syntenic))
-            for target, syntenic in rows
-            if target != _NO_TARGET
+            Relation.model_validate(dict(row))
+            for row in rows
+            if row["target_gene"] != _READ_MARKER
         ]
+
+    def put_universe(self, organism: str) -> None:
+        self._db.execute(
+            "INSERT OR IGNORE INTO universes (organism) VALUES (?)", (organism,)
+        )
+
+    def universe_read(self, organism: str) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM universes WHERE organism = ?", (organism,)
+        ).fetchone()
+        return row is not None
 
     def put_keyed(self, exchange_key: str, sha: str) -> None:
         self._db.execute(

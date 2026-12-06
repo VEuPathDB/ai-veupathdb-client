@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
@@ -10,7 +11,6 @@ from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
     LeafNode,
-    Node,
     Op,
     OrthologNode,
 )
@@ -137,34 +137,35 @@ def test_an_unknown_leaf_is_a_miss(store: FactStore) -> None:
     assert combined == Missing(what="leaf nowhere")
 
 
-def _orthologs(syntenic: bool, organisms: frozenset[str]) -> Node:
-    return OrthologNode(
-        input=LeafNode(key="input"), organisms=organisms, syntenic=syntenic
-    )
+def _orthologs(
+    syntenic: bool, organisms: frozenset[str], key: str = "input"
+) -> OrthologNode:
+    return OrthologNode(input=LeafNode(key=key), organisms=organisms, syntenic=syntenic)
 
 
 def _seed_orthologs(store: FactStore) -> None:
-    g1, g2, h1, h2, h3 = _add(
+    g1, _, g2, *_ = _add(
         store,
         ("G1", "G1.1"),
+        ("G1", "G1.2"),
         ("G2", "G2.1"),
         ("H1", "H1.1"),
+        ("H1", "H1.2"),
         ("H2", "H2.1"),
         ("N1", "N1.1"),
     )
     _put_leaf(store, "input", [g1, g2])
     store.put_relations(
-        g1,
+        "G1",
         [
-            Relation(target=h1, syntenic=True),
-            Relation(target=h2, syntenic=False),
-            Relation(target=h3, syntenic=True),
+            Relation(target_gene="H1", organism=_TOXO, syntenic=True),
+            Relation(target_gene="H2", organism=_TOXO, syntenic=False),
+            Relation(target_gene="N1", organism=_NEOSPORA, syntenic=True),
         ],
     )
-    store.put_relations(g2, [])
-    store.put_attribute(h1, "organism", _TOXO)
-    store.put_attribute(h2, "organism", _TOXO)
-    store.put_attribute(h3, "organism", _NEOSPORA)
+    store.put_relations("G2", [])
+    store.put_universe(_TOXO)
+    store.put_universe(_NEOSPORA)
 
 
 def test_orthologs_restrict_to_the_target_organism_and_syntenic(
@@ -174,34 +175,76 @@ def test_orthologs_restrict_to_the_target_organism_and_syntenic(
     toxo = frozenset({_TOXO})
     syntenic = evaluate(_orthologs(True, toxo), store)
     assert syntenic == Answer(
-        bits=FrozenBitMap([2]), counts=Counts(total=1, display=1), order=None
+        bits=FrozenBitMap([3, 4]), counts=Counts(total=2, display=1), order=None
     )
     every = evaluate(_orthologs(False, toxo), store)
-    assert _bits(every) == FrozenBitMap([2, 3])
+    assert _bits(every) == FrozenBitMap([3, 4, 5])
     both = evaluate(_orthologs(True, frozenset({_TOXO, _NEOSPORA})), store)
-    assert _bits(both) == FrozenBitMap([2, 4])
+    assert _bits(both) == FrozenBitMap([3, 4, 6])
+
+
+def test_an_ortholog_image_holds_every_transcript_of_a_target(
+    store: FactStore,
+) -> None:
+    _seed_orthologs(store)
+    _put_leaf(store, "other", [4])
+    tree = CombineNode(
+        op="INTERSECT",
+        left=_orthologs(True, frozenset({_TOXO})),
+        right=LeafNode(key="other"),
+    )
+    assert evaluate(tree, store) == Answer(
+        bits=FrozenBitMap([4]), counts=Counts(total=1, display=1), order=None
+    )
+
+
+def test_an_unread_universe_is_a_miss(tmp_path: Path) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        (g1, _, h12) = _add(store, ("G1", "G1.1"), ("H1", "H1.1"), ("H1", "H1.2"))
+        _put_leaf(store, "input", [g1])
+        _put_leaf(store, "other", [h12])
+        store.put_relations(
+            "G1", [Relation(target_gene="H1", organism=_TOXO, syntenic=True)]
+        )
+        tree = CombineNode(
+            op="INTERSECT",
+            left=_orthologs(False, frozenset({_TOXO})),
+            right=LeafNode(key="other"),
+        )
+        assert evaluate(tree, store) == Missing(what=f"record universe of {_TOXO}")
+
+
+def test_relations_of_a_gene_serve_any_of_its_transcripts(store: FactStore) -> None:
+    _seed_orthologs(store)
+    _put_leaf(store, "second", [1])
+    answer = evaluate(_orthologs(True, frozenset({_TOXO}), "second"), store)
+    assert _bits(answer) == FrozenBitMap([3, 4])
 
 
 def test_orthologs_of_an_unread_gene_are_a_miss(store: FactStore) -> None:
     _seed_orthologs(store)
     (g3,) = _add(store, ("G3", "G3.1"))
-    _put_leaf(store, "input", [0, 1, g3])
+    _put_leaf(store, "input", [0, 2, g3])
     answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
     assert answer == Missing(what="orthologs of gene G3")
 
 
-def test_a_target_of_unknown_organism_is_a_miss(store: FactStore) -> None:
-    (g1, h1) = _add(store, ("G1", "G1.1"), ("H1", "H1.1"))
+def test_a_target_gene_with_no_records_is_a_miss(store: FactStore) -> None:
+    (g1,) = _add(store, ("G1", "G1.1"))
     _put_leaf(store, "input", [g1])
-    store.put_relations(g1, [Relation(target=h1, syntenic=True)])
+    store.put_relations(
+        "G1", [Relation(target_gene="H9", organism=_TOXO, syntenic=True)]
+    )
+    store.put_universe(_TOXO)
     answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
-    assert answer == Missing(what=f"attribute organism of {h1}")
+    assert answer == Missing(what="records of gene H9")
 
 
 def test_a_gene_with_no_orthologs_gives_an_empty_answer(store: FactStore) -> None:
     (g1,) = _add(store, ("G1", "G1.1"))
     _put_leaf(store, "input", [g1])
-    store.put_relations(g1, [])
+    store.put_relations("G1", [])
+    store.put_universe(_TOXO)
     answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
     assert answer == Answer(
         bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
@@ -227,6 +270,17 @@ def test_a_computed_node_cannot_be_paged(store: FactStore) -> None:
     assert type(answer) is Answer
     assert page(answer, 0, 1) == Missing(what="record order of the answer")
     assert page(answer, 0, 0) == []
+
+
+def test_a_page_refuses_negative_bounds(store: FactStore) -> None:
+    _add(store, ("G1", "G1.1"))
+    _put_leaf(store, "full", [0])
+    answer = evaluate(LeafNode(key="full"), store)
+    assert type(answer) is Answer
+    with pytest.raises(ValidationError):
+        page(answer, -1, 1)
+    with pytest.raises(ValidationError):
+        page(answer, 0, -1)
 
 
 def test_a_tree_round_trips_through_json() -> None:

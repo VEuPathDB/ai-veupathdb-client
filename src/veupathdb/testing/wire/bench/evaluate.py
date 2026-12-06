@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, validate_call
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing
@@ -36,35 +34,32 @@ def _combined(op: Op, left: FrozenBitMap, right: FrozenBitMap) -> FrozenBitMap:
             return right - left
 
 
-def _targets(
-    gene: str, records: Iterable[int], node: OrthologNode, facts: FactStore
-) -> list[int] | Missing:
-    for source in records:
-        relations = facts.relation(source)
-        if relations is None:
+def _targets(gene: str, node: OrthologNode, facts: FactStore) -> list[int] | Missing:
+    relations = facts.relation(gene)
+    if relations is None:
+        return Missing(what=f"orthologs of gene {gene}")
+    targets: list[int] = []
+    for relation in relations:
+        if relation.organism not in node.organisms:
             continue
-        targets: list[int] = []
-        for relation in relations:
-            if node.syntenic and not relation.syntenic:
-                continue
-            organism = facts.attribute(relation.target, "organism")
-            if isinstance(organism, Missing):
-                return organism
-            if organism in node.organisms:
-                targets.append(relation.target)
-        return targets
-    return Missing(what=f"orthologs of gene {gene}")
+        if node.syntenic and not relation.syntenic:
+            continue
+        transcripts = facts.index.transcripts_of(relation.target_gene)
+        if not transcripts:
+            return Missing(what=f"records of gene {relation.target_gene}")
+        targets.extend(transcripts)
+    return targets
 
 
 def _image(
     bits: FrozenBitMap, node: OrthologNode, facts: FactStore
 ) -> FrozenBitMap | Missing:
-    sources: dict[str, list[int]] = {}
-    for i in bits:
-        sources.setdefault(facts.index.record(i).gene, []).append(i)
+    for organism in sorted(node.organisms):
+        if not facts.universe_read(organism):
+            return Missing(what=f"record universe of {organism}")
     image: list[int] = []
-    for gene, records in sources.items():
-        targets = _targets(gene, records, node, facts)
+    for gene in sorted(facts.index.genes(bits)):
+        targets = _targets(gene, node, facts)
         if isinstance(targets, Missing):
             return targets
         image.extend(targets)
@@ -113,18 +108,23 @@ def _set(node: Node, facts: FactStore) -> FrozenBitMap | Missing:
 
 
 def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
-    if isinstance(node, LeafNode):
-        leaf = _stored(node.key, facts)
-        if isinstance(leaf, Missing):
-            return leaf
-        return Answer(bits=leaf.bits, counts=leaf.counts, order=leaf.order)
-    bits = _set(node, facts)
-    if isinstance(bits, Missing):
-        return bits
-    return Answer(bits=bits, counts=facts.index.counts(bits), order=None)
+    match node:
+        case LeafNode():
+            leaf = _stored(node.key, facts)
+            if isinstance(leaf, Missing):
+                return leaf
+            return Answer(bits=leaf.bits, counts=leaf.counts, order=leaf.order)
+        case CombineNode() | OrthologNode():
+            bits = _set(node, facts)
+            if isinstance(bits, Missing):
+                return bits
+            return Answer(bits=bits, counts=facts.index.counts(bits), order=None)
 
 
-def page(answer: Answer, offset: int, num_records: int) -> list[int] | Missing:
+@validate_call
+def page(
+    answer: Answer, offset: NonNegativeInt, num_records: NonNegativeInt
+) -> list[int] | Missing:
     if num_records == 0:
         return []
     if answer.order is None:
