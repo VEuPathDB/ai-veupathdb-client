@@ -7,18 +7,16 @@ from urllib.parse import unquote
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from veupathdb.json_types import JSONValue
-from veupathdb.testing.wire.models import Exchange
+from veupathdb.testing.wire.models import STEPS, STRATEGIES, Exchange
 from veupathdb.wdk._http import changes_user_state
 
 Minted = tuple[str, str]
 
-_STEPS = "steps"
-_STRATEGIES = "strategies"
 _DATASETS = "datasets"
 _ANALYSES = "analyses"
 _VDI_DATASETS = "vdi-datasets"
-_ID_KINDS = {"stepId": _STEPS, "rootStepId": _STEPS, "strategyId": _STRATEGIES}
-_USER_KINDS = frozenset({_STEPS, _STRATEGIES, _DATASETS})
+_ID_KINDS = {"stepId": STEPS, "rootStepId": STEPS, "strategyId": STRATEGIES}
+_USER_KINDS = frozenset({STEPS, STRATEGIES, _DATASETS})
 _PARAMETERS = "parameters"
 _DUPLICATED = "duplicated-step-tree"
 _CURRENT = "current"
@@ -127,7 +125,7 @@ def _created_kind(parts: list[str]) -> str | None:
         case [*_, "vdi", "datasets"]:
             return _VDI_DATASETS
         case [*_, "users", _, "strategies", _, "duplicated-step-tree"]:
-            return _STEPS
+            return STEPS
         case [*_, "users", _, "steps", _, "analyses"]:
             return _ANALYSES
         case [*_, "users", _, kind] if kind in _USER_KINDS:
@@ -153,19 +151,19 @@ class IdMap:
         if recorded is None or answered is None or kind is None:
             return
         if parts[-1] == _DUPLICATED:
-            collection = "/".join([*parts[:-4], _STEPS])
+            collection = "/".join([*parts[:-4], STEPS])
             pairs = zip(
                 _step_ids(recorded.stepTree), _step_ids(answered.stepTree), strict=False
             )
             for old_step, new_step in pairs:
-                self._mint(_STEPS, old_step, new_step, exchange.host, collection)
+                self._mint(STEPS, old_step, new_step, exchange.host, collection)
             return
         before, after = recorded.minted(), answered.minted()
         if before is not None and after is not None:
             self._mint(kind, before, after, exchange.host, "/".join(parts))
-        if kind == _STRATEGIES and after is not None and exchange.status in _SUCCESS:
+        if kind == STRATEGIES and after is not None and exchange.status in _SUCCESS:
             self._held.update(
-                (_STEPS, self._map.get((_STEPS, step), step))
+                (STEPS, self._map.get((STEPS, step), step))
                 for step in _sent_steps(exchange.request_bytes())
             )
 
