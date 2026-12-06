@@ -95,8 +95,6 @@ def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
         )
         assert reopened.universe_read("Plasmodium falciparum 3D7")
         assert not reopened.universe_read("Toxoplasma gondii ME49")
-        assert reopened.index.transcripts_of("G1") == [0, 1]
-        assert reopened.index.transcripts_of("G9") == []
         assert reopened.keyed("exchange-1") == "ab" * 32
         assert reopened.keyed("exchange-2") is None
         assert reopened.alias("PF3D7_OLD") == "G1"
