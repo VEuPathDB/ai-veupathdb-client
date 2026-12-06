@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from tests.unit.wire._flows import answer, flow
 from tests.unit.wire.bench._wire import (
     PLASMO,
@@ -24,7 +25,11 @@ from veupathdb.testing.wire.bench.conform import (
     conform,
 )
 from veupathdb.testing.wire.bench.races import Race
-from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
+from veupathdb.testing.wire.bench.snapshot import (
+    Snapshot,
+    SnapshotManifest,
+    write_snapshot,
+)
 from veupathdb.testing.wire.serve import served
 from veupathdb.testing.wire.signing import CASE_CLAIM
 
@@ -1112,3 +1117,20 @@ def test_a_snapshot_refuses_evidence_from_other_facts(
             ]
         )
     assert not (tmp_path / "admitting").exists()
+
+
+def test_a_report_without_attribute_evidence_is_refused(tmp_path: Path) -> None:
+    with Snapshot(_snapshot(tmp_path)) as snapshot:
+        report = conform(snapshot, WireStore(tmp_path / "recorded"))
+    written = report.model_dump(mode="json", exclude={"attributes"})
+
+    with pytest.raises(ValidationError, match="attributes"):
+        ConformReport.model_validate(written)
+
+
+def test_a_manifest_without_admitted_attributes_is_refused(tmp_path: Path) -> None:
+    with Snapshot(_snapshot(tmp_path)) as snapshot:
+        written = snapshot.manifest.model_dump(mode="json", exclude={"admitted"})
+
+    with pytest.raises(ValidationError, match="admitted"):
+        SnapshotManifest.model_validate(written)

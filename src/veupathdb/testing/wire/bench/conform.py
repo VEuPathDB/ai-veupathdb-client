@@ -138,7 +138,7 @@ class ConformReport(BaseModel):
     elsewhere: int
     families: list[FamilyTally]
     unjudged: list[str]
-    attributes: dict[str, AttributeTally] = Field(default_factory=dict)
+    attributes: dict[str, AttributeTally]
 
     def admission(self) -> Admission:
         return Admission(facts=self.facts, names=self.admissible())

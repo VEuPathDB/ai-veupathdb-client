@@ -8,7 +8,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.from_recordings import (
@@ -48,7 +48,7 @@ class SnapshotManifest(BaseModel):
     inputs: list[SnapshotInput]
     keyed: int
     superseded: int
-    admitted: list[str] = Field(default_factory=list)
+    admitted: list[str]
     sha: str
 
 
