@@ -11,6 +11,9 @@ class RecordId(BaseModel, frozen=True):
     transcript: str
     project: str
 
+    def primary_key(self) -> tuple[str, str, str]:
+        return self.gene, self.transcript, self.project
+
 
 class Counts(BaseModel, frozen=True):
     total: int
@@ -55,6 +58,9 @@ class RecordIndex:
 
     def genes(self, bits: AbstractBitMap) -> frozenset[str]:
         return frozenset(self._records[i].gene for i in bits)
+
+    def primary_key_order(self, bits: AbstractBitMap) -> list[int]:
+        return sorted(bits, key=lambda i: self._records[i].primary_key())
 
     def counts(self, bits: AbstractBitMap) -> Counts:
         return Counts(total=len(bits), display=len(self.genes(bits)))

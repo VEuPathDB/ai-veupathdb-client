@@ -149,6 +149,14 @@ def _set(node: Node, facts: FactStore) -> FrozenBitMap | Missing:
             return _threshold_bits(node, facts)
 
 
+def _order(node: Node, bits: FrozenBitMap, facts: FactStore) -> list[int] | None:
+    match node:
+        case CombineNode() | OrthologNode():
+            return facts.index.primary_key_order(bits)
+        case _:
+            return None
+
+
 def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
     match node:
         case LeafNode():
@@ -160,7 +168,11 @@ def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
             bits = _set(node, facts)
             if isinstance(bits, Missing):
                 return bits
-            return Answer(bits=bits, counts=facts.index.counts(bits), order=None)
+            return Answer(
+                bits=bits,
+                counts=facts.index.counts(bits),
+                order=_order(node, bits, facts),
+            )
 
 
 @validate_call

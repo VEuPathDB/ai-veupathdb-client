@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
-from veupathdb.testing.wire.bench.facts import FactStore, Missing, MissingKind
+from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.from_recordings import (
     StepKind,
     StepReport,
@@ -34,10 +34,6 @@ Outcome = Literal["equal", "differs", "outside"]
 _KEY = re.compile(r"\b[0-9a-f]{64}\b")
 _NUMBER = re.compile(r"\b\d+\b")
 
-COMPUTED_ORDER = Missing(
-    what="record order of the answer", kind=MissingKind.COMPUTED_ORDER
-)
-
 _COUNT_KIND: dict[StepKind | None, Kind] = {
     "leaf": "leaf_count",
     "combine": "step_count",
@@ -53,17 +49,15 @@ class Verdict(BaseModel, frozen=True):
     kind: Kind
     outcome: Outcome
     detail: str
-    miss: MissingKind | None = None
 
 
 class _Judged(BaseModel, frozen=True):
     outcome: Outcome
     detail: str
-    miss: MissingKind | None = None
 
 
 def _outside(missing: Missing) -> _Judged:
-    return _Judged(outcome="outside", detail=missing.what, miss=missing.kind)
+    return _Judged(outcome="outside", detail=missing.what)
 
 
 class EvaluatedReport(BaseModel, frozen=True):
@@ -133,8 +127,6 @@ def computed(node: Node | Missing) -> bool:
 
 
 def _unordered(node: Node | Missing) -> Missing:
-    if computed(node):
-        return COMPUTED_ORDER
     match node:
         case LeafNode(key=key):
             return Missing(what=f"record order of leaf {key}")
@@ -230,7 +222,6 @@ def verdicts_of(one: EvaluatedReport, facts: FactStore) -> list[Verdict]:
                 kind=kind,
                 outcome=judged.outcome,
                 detail=judged.detail,
-                miss=judged.miss,
             )
         )
     return verdicts

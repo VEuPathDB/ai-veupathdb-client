@@ -39,9 +39,9 @@ RIGHT = [("PF3D7_0000000", "PF3D7_0000000.2")] + [
     (f"PF3D7_{i:07d}", f"PF3D7_{i:07d}.1") for i in range(2, 6)
 ]
 BOTH = [
+    ("PF3D7_0000000", "PF3D7_0000000.2"),
     ("PF3D7_0000002", "PF3D7_0000002.1"),
     ("PF3D7_0000003", "PF3D7_0000003.1"),
-    ("PF3D7_0000000", "PF3D7_0000000.2"),
 ]
 ORTHOLOGS = {
     "organism": '["Plasmodium vivax P01"]',
@@ -99,15 +99,8 @@ def _verdict(
             "kind": kind,
             "outcome": outcome,
             "detail": detail,
-            "miss": _miss(outcome, detail),
         }
     )
-
-
-def _miss(outcome: str, detail: str) -> str | None:
-    if outcome != "outside":
-        return None
-    return "computed order" if detail == "record order of the answer" else "fact"
 
 
 def test_a_whole_read_whose_ids_disagree_with_its_count_is_refused(
@@ -168,13 +161,13 @@ def test_a_wrong_recorded_count_differs(tmp_path: Path, store: WireStore) -> Non
             "differs",
             "recorded transcripts 4, genes 3; evaluated transcripts 3, genes 3",
         ),
-        _verdict(8, "page", "outside", "record order of the answer"),
+        _verdict(8, "page", "equal", "page of 3 at offset 0"),
     ]
 
 
 def test_a_whole_read_with_other_ids_differs(tmp_path: Path, store: WireStore) -> None:
     wire = _intersect(store)
-    _read(wire, 3, [*BOTH[:2], ("PF3D7_0000000", "PF3D7_0000000.1")], 3, 3)
+    _read(wire, 3, [("PF3D7_0000000", "PF3D7_0000000.1"), *BOTH[1:]], 3, 3)
     wire.cassette()
 
     assert _verdicts(tmp_path, store) == [
@@ -194,14 +187,14 @@ def test_a_partial_read_of_a_combine_gets_a_count_and_a_page_verdict(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = _intersect(store)
-    _read(wire, 3, BOTH[:1], 3, 3)
+    _read(wire, 3, BOTH[:1], 3, 3, {"pagination": {"offset": 0, "numRecords": 1}})
     wire.cassette()
 
     assert _verdicts(tmp_path, store) == [
         _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
         _verdict(7, "leaf_count", "equal", "transcripts 5, genes 5"),
         _verdict(8, "step_count", "equal", "transcripts 3, genes 3"),
-        _verdict(8, "page", "outside", "record order of the answer"),
+        _verdict(8, "page", "equal", "page of 1 at offset 0"),
     ]
 
 
@@ -467,25 +460,42 @@ def test_a_threshold_search_report_is_judged_in_ids_and_counts(
     ]
 
 
-def test_a_page_of_a_leaf_without_order_is_a_fact_miss(
+def test_a_page_of_a_leaf_without_order_is_outside(
     tmp_path: Path, store: WireStore
 ) -> None:
     sorted_whole = {**WHOLE, "sorting": [{"attributeName": "gene", "direction": "ASC"}]}
     _paged_leaf_after(store, sorted_whole)
 
     verdict = _verdicts(tmp_path, store)[-1]
-    assert (verdict.kind, verdict.outcome, verdict.miss) == ("page", "outside", "fact")
+    assert (verdict.kind, verdict.outcome) == ("page", "outside")
     assert verdict.detail.startswith("record order of leaf ")
 
 
-def test_a_page_of_a_computed_node_is_a_computed_order_miss(
+def test_a_page_of_a_computed_node_is_judged_in_primary_key_order(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = _intersect(store)
-    _read(wire, 3, BOTH[:1], 3, 3)
+    _read(wire, 3, BOTH[1:2], 3, 3, {"pagination": {"offset": 1, "numRecords": 1}})
     wire.cassette()
 
-    assert _verdicts(tmp_path, store)[-1].miss == "computed order"
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        8, "page", "equal", "page of 1 at offset 1"
+    )
+
+
+def test_a_page_of_a_computed_node_in_another_order_differs(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _intersect(store)
+    _read(wire, 3, BOTH[2:], 3, 3, {"pagination": {"offset": 1, "numRecords": 1}})
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        8,
+        "page",
+        "differs",
+        "recorded page of 1 at offset 1 differs from the evaluated page of 1",
+    )
 
 
 def _paged_leaf_after(store: WireStore, whole: object) -> None:

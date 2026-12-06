@@ -27,7 +27,7 @@ from veupathdb.testing.wire.bench.pilot_check import PilotReport, pilot_check
 from veupathdb.testing.wire.bench.plan import load_plan
 
 CLEAN = (EQUAL, PAIRED)
-ORDER = "record order of the answer"
+PAGE_DIFFERS = "recorded page of 1 at offset 1 differs from the evaluated page of 0"
 CUT = f"ortholog read cut: {PF} -> {PV} syntenic=yes"
 RULE = "of computed nodes by gene_source_id, source_id, project_id ascending"
 NONE_LEFT = FillLeft()
@@ -70,7 +70,7 @@ def test_an_equal_tree_is_equal_in_ids_and_counts(tmp_path: Path) -> None:
         (4, "step_count", "equal", "transcripts 4, genes 3"),
         (4, "step_ids", "equal", "4 transcripts"),
         (5, "step_count", "equal", "transcripts 4, genes 3"),
-        (5, "page", "outside", ORDER),
+        (5, "page", "equal", "page of 3 at offset 1"),
     ]
     assert _of(report, _tree(1)) == [
         (3, "orthologs", "equal", "transcripts 1, genes 1"),
@@ -96,11 +96,11 @@ def test_a_differing_tree_differs_and_the_pilot_is_not_clean(tmp_path: Path) -> 
         (4, "step_count", "differs", counted),
         (4, "step_ids", "differs", ids),
         (5, "step_count", "differs", counted),
-        (5, "page", "outside", ORDER),
+        (5, "page", "differs", PAGE_DIFFERS),
     ]
     assert f"differs {_tree(1)} 4 step_ids {ids}" in report.lines()
-    assert report.problems() == ["3 verdicts differ"]
-    assert report.lines()[-1] == "pilot not clean: 3 verdicts differ"
+    assert report.problems() == ["4 verdicts differ"]
+    assert report.lines()[-1] == "pilot not clean: 4 verdicts differ"
 
 
 def test_the_order_lines_count_whole_reads_and_pages_apart(tmp_path: Path) -> None:
@@ -316,7 +316,7 @@ def test_an_empty_universe_with_its_pair_read_is_unmeasured(tmp_path: Path) -> N
     ) in report.problems()
 
 
-def test_an_outside_page_of_another_kind_is_not_exempt(tmp_path: Path) -> None:
+def test_a_sorted_page_is_outside_and_the_pilot_is_not_clean(tmp_path: Path) -> None:
     sorting = [{"attributeName": "gene", "direction": "ASC"}]
     sorted_tree = EQUAL.model_copy(update={"sorting": sorting})
 

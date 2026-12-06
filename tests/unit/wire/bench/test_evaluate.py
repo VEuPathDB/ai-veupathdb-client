@@ -97,7 +97,7 @@ def test_each_operator_combines_genes_and_keeps_input_transcripts(
     }
     for op, (bits, counts) in expected.items():
         answer = evaluate(_combine(op, "left", "right"), store)
-        assert answer == Answer(bits=FrozenBitMap(bits), counts=counts, order=None)
+        assert answer == Answer(bits=FrozenBitMap(bits), counts=counts, order=bits)
 
 
 def test_a_multi_transcript_gene_counts_once(store: FactStore) -> None:
@@ -122,7 +122,7 @@ def test_a_minus_drops_every_transcript_of_a_gene_the_other_side_holds(
     _put_leaf(store, "right", [2])
     answer = evaluate(_combine("MINUS", "left", "right"), store)
     assert answer == Answer(
-        bits=FrozenBitMap([3]), counts=Counts(total=1, display=1), order=None
+        bits=FrozenBitMap([3]), counts=Counts(total=1, display=1), order=[3]
     )
 
 
@@ -136,7 +136,7 @@ def test_an_empty_leaf_is_an_answer_not_a_miss(store: FactStore) -> None:
     )
     combined = evaluate(_combine("INTERSECT", "empty", "full"), store)
     assert combined == Answer(
-        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=[]
     )
 
 
@@ -240,7 +240,7 @@ def test_a_self_pair_returns_the_input_genes_stored_transcripts(
     assert answer == Answer(
         bits=FrozenBitMap([at["G1.1"], at["P1.1"], at["G2.1"]]),
         counts=Counts(total=3, display=3),
-        order=None,
+        order=[at["G1.1"], at["G2.1"], at["P1.1"]],
     )
 
 
@@ -250,7 +250,7 @@ def test_an_image_holds_only_the_stored_target_transcripts(store: FactStore) -> 
     assert answer == Answer(
         bits=FrozenBitMap([at["H1.1"], at["H2.1"]]),
         counts=Counts(total=2, display=2),
-        order=None,
+        order=[at["H1.1"], at["H2.1"]],
     )
 
 
@@ -311,7 +311,7 @@ def test_a_gene_with_no_stored_rows_gives_an_empty_image(store: FactStore) -> No
     _put_leaf(store, "lone", [at["G2.1"]])
     answer = evaluate(_orthologs(False, frozenset({_NEOSPORA}), "lone"), store)
     assert answer == Answer(
-        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=[]
     )
 
 
@@ -324,7 +324,7 @@ def test_an_image_combines_at_transcript_level(store: FactStore) -> None:
         right=LeafNode(key="other"),
     )
     assert evaluate(tree, store) == Answer(
-        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=None
+        bits=FrozenBitMap(), counts=Counts(total=0, display=0), order=[]
     )
 
 
@@ -341,6 +341,20 @@ def test_a_leaf_pages_in_its_stored_order(store: FactStore) -> None:
     assert page(order, 2, 5) == [1]
     assert page(order, 3, 1) == []
     assert page(order, 0, 0) == []
+
+
+def test_a_computed_node_pages_in_primary_key_order(store: FactStore) -> None:
+    g2, g1b, g10, g1a = _add(
+        store, ("G2", "G2.1"), ("G1", "G1.2"), ("G10", "G10.1"), ("G1", "G1.1")
+    )
+    _put_leaf(store, "left", [g2, g1b])
+    _put_leaf(store, "right", [g10, g1a])
+    answer = evaluate(_combine("UNION", "left", "right"), store)
+    assert type(answer) is Answer
+    order = answer.order
+    assert order is not None
+    assert order == [g1a, g1b, g10, g2]
+    assert page(order, 1, 2) == [g1b, g10]
 
 
 def test_a_page_refuses_negative_bounds(store: FactStore) -> None:

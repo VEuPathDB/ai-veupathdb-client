@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -74,14 +73,8 @@ _PARAMETERS = TypeAdapter(dict[str, str])
 _ORDER = TypeAdapter(list[int])
 
 
-class MissingKind(StrEnum):
-    FACT = "fact"
-    COMPUTED_ORDER = "computed order"
-
-
 class Missing(BaseModel, frozen=True):
     what: str
-    kind: MissingKind = MissingKind.FACT
 
 
 class OrthologRead(BaseModel, frozen=True):

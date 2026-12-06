@@ -7,12 +7,7 @@ from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.evaluate import Answer, unread_pair
-from veupathdb.testing.wire.bench.facts import (
-    FactStore,
-    Missing,
-    MissingKind,
-    OrthologRead,
-)
+from veupathdb.testing.wire.bench.facts import FactStore, Missing, OrthologRead
 from veupathdb.testing.wire.bench.fill import FILL_LEFT, FillLeft
 from veupathdb.testing.wire.bench.plan import Plan
 from veupathdb.testing.wire.bench.reproduce import (
@@ -103,10 +98,7 @@ class PilotReport(BaseModel, frozen=True):
 
     def problems(self) -> list[str]:
         differ = sum(verdict.outcome == "differs" for verdict in self.verdicts)
-        outside = sum(
-            verdict.outcome == "outside" and verdict.miss != MissingKind.COMPUTED_ORDER
-            for verdict in self.verdicts
-        )
+        outside = sum(verdict.outcome == "outside" for verdict in self.verdicts)
         return [
             *(["no verdict was judged"] if not self.verdicts else []),
             *([f"{differ} verdicts differ"] if differ else []),
@@ -134,41 +126,40 @@ class PilotReport(BaseModel, frozen=True):
         ]
 
 
-def _by_primary_key(bits: Sequence[int], facts: FactStore) -> Answer:
-    def key(i: int) -> tuple[str, str, str]:
-        record = facts.index.record(i)
-        return record.gene, record.transcript, record.project
-
-    held = FrozenBitMap(bits)
-    return Answer(
-        bits=held, counts=facts.index.counts(held), order=sorted(held, key=key)
-    )
-
-
-def _basis(
+def _held_whole(
     one: EvaluatedReport, recorded: ReportAnswer, facts: FactStore
-) -> tuple[Read, Pagination, list[int]] | None:
+) -> list[int] | Missing:
+    bits = FrozenBitMap(recorded_ids(recorded, facts))
+    answer = Answer(
+        bits=bits,
+        counts=facts.index.counts(bits),
+        order=facts.index.primary_key_order(bits),
+    )
+    window = Pagination.model_validate({"offset": 0, "numRecords": len(bits)})
+    return page_of(one.report, answer, window)
+
+
+def _held(
+    one: EvaluatedReport, recorded: ReportAnswer, facts: FactStore
+) -> tuple[Read, list[int] | Missing] | None:
     paged = one.report.paged()
     if paged is not None:
-        if isinstance(one.evaluated, Missing) or one.evaluated[1].bits is None:
+        if isinstance(one.evaluated, Missing):
             return None
-        return "pages", paged, list(one.evaluated[1].bits)
+        return "pages", page_of(one.report, one.evaluated[1], paged)
     if not recorded.meta.whole():
         return None
-    read = recorded_ids(recorded, facts)
-    whole = Pagination.model_validate({"offset": 0, "numRecords": len(read)})
-    return "whole reads", whole, read
+    return "whole reads", _held_whole(one, recorded, facts)
 
 
 def _evidence(one: EvaluatedReport, facts: FactStore) -> tuple[Read, Evidence] | None:
     recorded = one.report.answer
     if isinstance(recorded, Missing) or not computed(one.report.tree):
         return None
-    basis = _basis(one, recorded, facts)
-    if basis is None:
+    seen = _held(one, recorded, facts)
+    if seen is None:
         return None
-    read, window, bits = basis
-    held = page_of(one.report, _by_primary_key(bits, facts), window)
+    read, held = seen
     if isinstance(held, Missing):
         return None
     recorded_order = recorded_ids(recorded, facts)
