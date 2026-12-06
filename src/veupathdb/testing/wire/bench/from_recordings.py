@@ -197,7 +197,7 @@ class _Steps:
     def tree(self, step: int) -> Node | Missing:
         spec = self._specs.get(step)
         if spec is None:
-            return Missing(what=f"step {step} is not created in the cassette")
+            return Missing(what=f"uncreated step {step}")
         if step in self._unsettled:
             return Missing(what=f"step {step} edited in the cassette")
         match self.kind(step):
@@ -353,13 +353,21 @@ def recorded_reports(
     steps = _Steps(store, seen)
     for one in seen:
         steps.see(one)
-    return [
-        StepReport(
-            seq=one.exchange.seq,
-            kind=steps.kind(int(one.slots["{id}"])),
-            tree=steps.tree(int(one.slots["{id}"])),
-            answer=_answer(store, one.exchange),
+    reports: list[StepReport] = []
+    resolved: dict[int, tuple[StepKind | None, Node | Missing]] = {}
+    for one in _all_seen(cassette, site_host):
+        if one.shape != _STEP_REPORT:
+            continue
+        step = int(one.slots["{id}"])
+        if step not in resolved:
+            resolved[step] = (steps.kind(step), steps.tree(step))
+        kind, tree = resolved[step]
+        reports.append(
+            StepReport(
+                seq=one.exchange.seq,
+                kind=kind,
+                tree=tree,
+                answer=_answer(store, one.exchange),
+            )
         )
-        for one in _all_seen(cassette, site_host)
-        if one.shape == _STEP_REPORT
-    ]
+    return reports

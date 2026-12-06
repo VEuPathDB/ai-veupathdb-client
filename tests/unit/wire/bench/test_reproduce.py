@@ -78,14 +78,14 @@ def _read(
     )
 
 
-def _intersect(store: WireStore, right: object = WHOLE) -> Recorder:
+def _intersect(store: WireStore, whole: bool = True) -> Recorder:
     wire = combine_cassette(store, "INTERSECT")
     wire.add("POST", f"{USER}/strategies", TREE, {"id": 50})
     _read(wire, 1, LEFT, 5, 4)
-    if right == WHOLE:
+    if whole:
         _read(wire, 2, RIGHT, 5, 5)
     else:
-        _read(wire, 2, [], 5, 5, right)
+        _read(wire, 2, [], 5, 5, COUNT_ONLY)
     return wire
 
 
@@ -101,6 +101,25 @@ def _verdict(
             "detail": detail,
         }
     )
+
+
+def test_a_leaf_whose_ids_disagree_with_its_recorded_count_differs(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    _read(wire, 7, transcripts(1, 1), 2, 2)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store) == [
+        _verdict(
+            2,
+            "leaf_count",
+            "differs",
+            "recorded transcripts 2, genes 2; evaluated transcripts 2, genes 1",
+        )
+    ]
 
 
 def test_a_combine_of_two_whole_leaves_reproduces(
@@ -121,12 +140,14 @@ def test_a_combine_of_two_whole_leaves_reproduces(
 def test_a_combine_over_a_count_only_leaf_is_outside(
     tmp_path: Path, store: WireStore
 ) -> None:
-    wire = _intersect(store, COUNT_ONLY)
+    wire = _intersect(store, whole=False)
     _read(wire, 3, BOTH, 3, 3)
     wire.cassette()
 
     tm = leaf_key("transcript", TM, TM_VALUES)
-    assert _verdicts(tmp_path, store)[2:] == [
+    assert _verdicts(tmp_path, store) == [
+        _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
+        _verdict(7, "leaf_count", "outside", f"ids of leaf {tm}"),
         _verdict(8, "step_count", "outside", f"bits of leaf {tm}"),
         _verdict(8, "step_ids", "outside", f"bits of leaf {tm}"),
     ]
@@ -189,7 +210,8 @@ def test_a_report_on_an_edited_step_is_outside(
     _read(wire, 3, [], 2, 2, COUNT_ONLY)
     wire.cassette()
 
-    assert _verdicts(tmp_path, store)[1:] == [
+    assert _verdicts(tmp_path, store) == [
+        _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
         _verdict(7, "leaf_count", "outside", "step 2 edited in the cassette"),
         _verdict(9, "leaf_count", "outside", "step 2 edited in the cassette"),
         _verdict(10, "step_count", "outside", "step 2 edited in the cassette"),
@@ -204,7 +226,7 @@ def test_a_report_on_a_step_not_created_in_the_cassette_is_outside(
     wire.cassette()
 
     assert _verdicts(tmp_path, store) == [
-        _verdict(0, "step_count", "outside", "step 4 is not created in the cassette")
+        _verdict(0, "step_count", "outside", "uncreated step 4")
     ]
 
 
@@ -307,14 +329,20 @@ def test_the_summary_counts_outcomes_and_groups_outside_reasons() -> None:
     verdicts = [
         _verdict(1, "leaf_count", "equal", "transcripts 1, genes 1"),
         _verdict(2, "step_count", "outside", "step 2 edited in the cassette"),
-        _verdict(3, "step_count", "outside", "step 2 edited in the cassette"),
-        _verdict(4, "orthologs", "outside", "record universe of P"),
+        _verdict(3, "step_count", "outside", "step 5 edited in the cassette"),
+        _verdict(4, "step_count", "outside", "uncreated step 9"),
+        _verdict(5, "orthologs", "outside", f"bits of leaf {'a' * 64}"),
     ]
 
     assert summary(verdicts) == [
         "leaf_count equal 1",
         "orthologs outside 1",
-        "step_count outside 2",
-        "outside 2 step 2 edited in the cassette",
-        "outside 1 record universe of P",
+        "step_count outside 3",
+        "outside step_count 2 step <n> edited in the cassette",
+        "outside step_count 1 uncreated step <n>",
+        "outside orthologs 1 bits of leaf <key>",
+        "outside 1 step 2 edited in the cassette",
+        "outside 1 step 5 edited in the cassette",
+        "outside 1 uncreated step 9",
+        f"outside 1 bits of leaf {'a' * 64}",
     ]

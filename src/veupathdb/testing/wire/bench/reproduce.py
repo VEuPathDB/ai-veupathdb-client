@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Literal
 
@@ -14,11 +15,15 @@ from veupathdb.testing.wire.bench.from_recordings import (
     recorded_reports,
 )
 from veupathdb.testing.wire.bench.records import Counts
+from veupathdb.testing.wire.bench.tree import LeafNode, Node
 from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
 from veupathdb.testing.wire.store import WireStore
 
 Kind = Literal["leaf_count", "step_count", "step_ids", "orthologs"]
 Outcome = Literal["equal", "differs", "outside"]
+
+_KEY = re.compile(r"\b[0-9a-f]{64}\b")
+_NUMBER = re.compile(r"\b\d+\b")
 
 _COUNT_KIND: dict[StepKind | None, Kind] = {
     "leaf": "leaf_count",
@@ -106,10 +111,21 @@ def _evaluated(
         return report.answer
     if isinstance(report.tree, Missing):
         return report.tree
-    answer = evaluate(report.tree, facts)
+    answer = _answer(report.tree, facts)
     if isinstance(answer, Missing):
         return answer
     return report.answer, answer
+
+
+def _answer(tree: Node, facts: FactStore) -> Answer | Missing:
+    answer = evaluate(tree, facts)
+    match tree, answer:
+        case LeafNode(key=key), Answer(bits=None):
+            return Missing(what=f"ids of leaf {key}")
+        case LeafNode(), Answer(bits=bits, order=order) if bits is not None:
+            return Answer(bits=bits, counts=facts.index.counts(bits), order=order)
+        case _:
+            return answer
 
 
 def _verdicts(cassette: str, report: StepReport, facts: FactStore) -> list[Verdict]:
@@ -140,16 +156,23 @@ def reproduce(store: WireStore, site_host: str, facts: FactStore) -> list[Verdic
     return verdicts
 
 
+def _reason(detail: str) -> str:
+    return _NUMBER.sub("<n>", _KEY.sub("<key>", detail))
+
+
 def summary(verdicts: list[Verdict]) -> list[str]:
     totals = Counter((verdict.kind, verdict.outcome) for verdict in verdicts)
-    outside = Counter(
-        verdict.detail for verdict in verdicts if verdict.outcome == "outside"
-    )
+    outside = [verdict for verdict in verdicts if verdict.outcome == "outside"]
+    reasons = Counter((verdict.kind, _reason(verdict.detail)) for verdict in outside)
+    details = Counter(verdict.detail for verdict in outside)
     lines = [f"{kind} {outcome} {n}" for (kind, outcome), n in sorted(totals.items())]
     lines += [
         f"differs {verdict.cassette} {verdict.seq} {verdict.kind} {verdict.detail}"
         for verdict in verdicts
         if verdict.outcome == "differs"
     ]
-    lines += [f"outside {n} {detail}" for detail, n in outside.most_common()]
+    lines += [
+        f"outside {kind} {n} {reason}" for (kind, reason), n in reasons.most_common()
+    ]
+    lines += [f"outside {n} {detail}" for detail, n in details.most_common()]
     return lines
