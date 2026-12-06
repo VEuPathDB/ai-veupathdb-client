@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
+from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, latency_ms, page
 from veupathdb.testing.wire.bench.facts import (
     FactStore,
     Leaf,
@@ -389,6 +389,7 @@ def _threshold(
     organisms: frozenset[str] = frozenset({_TOXO}),
 ) -> ThresholdNode:
     return ThresholdNode(
+        key=f"tm {low} {high}",
         search="GenesByTransmembraneDomains",
         organisms=organisms,
         column=column,
@@ -520,6 +521,7 @@ def test_a_threshold_names_only_a_column_the_read_checks() -> None:
     with pytest.raises(ValidationError):
         ThresholdNode.model_validate(
             {
+                "key": "k",
                 "search": "GenesByMolecularWeight",
                 "organisms": [_TOXO],
                 "column": "molecular_weight",
@@ -530,12 +532,12 @@ def test_a_threshold_names_only_a_column_the_read_checks() -> None:
 
 
 def _ids(*ids: str) -> IdListNode:
-    return IdListNode(ids=ids)
+    return IdListNode(key="ids", ids=ids)
 
 
-def _read_aliases(store: FactStore) -> None:
+def _read_aliases(store: FactStore, *aliases: tuple[str, str]) -> None:
     store.put_site_organisms([_TOXO])
-    store.put_alias_read(_TOXO)
+    store.put_alias_table(_TOXO, aliases)
 
 
 def test_a_current_gene_id_gives_every_transcript_of_its_gene(
@@ -570,10 +572,7 @@ def test_an_alias_gives_every_transcript_of_each_gene_it_names(
     store: FactStore,
 ) -> None:
     at = _universe(store)
-    _read_aliases(store)
-    store.put_alias("OLD1", "G1")
-    store.put_alias("SHARED", "G2")
-    store.put_alias("SHARED", "G4")
+    _read_aliases(store, ("OLD1", "G1"), ("SHARED", "G2"), ("SHARED", "G4"))
 
     one = evaluate(_ids("old1"), store)
     shared = evaluate(_ids("G4", "SHARED"), store)
@@ -589,9 +588,7 @@ def test_an_alias_gives_every_transcript_of_each_gene_it_names(
 
 def test_an_input_that_reaches_two_new_genes_has_no_order(store: FactStore) -> None:
     _universe(store)
-    _read_aliases(store)
-    store.put_alias("SHARED", "G2")
-    store.put_alias("SHARED", "G4")
+    _read_aliases(store, ("SHARED", "G2"), ("SHARED", "G4"))
 
     answer = evaluate(_ids("SHARED"), store)
 
@@ -604,11 +601,14 @@ def test_an_id_list_is_missing_until_every_alias_table_is_read(
 ) -> None:
     _universe(store)
     store.put_site_organisms([_TOXO, _NEOSPORA])
-    store.put_alias_read(_TOXO)
+    store.put_alias_table(_TOXO, [])
+    store.put_alias_table(_NEOSPORA, [])
 
     answer = evaluate(_ids("G2"), store)
 
-    assert answer == Missing(what="the alias tables of the site are not all read")
+    assert answer == Missing(
+        what="the record universes and alias tables of the site are not all read"
+    )
 
 
 def test_an_id_in_neither_records_nor_aliases_is_missing(store: FactStore) -> None:
@@ -675,3 +675,31 @@ def test_a_union_over_ids_that_fold_alike_has_no_order(store: FactStore) -> None
 
     assert type(answer) is Answer
     assert answer.order is None
+
+
+def _timed(store: FactStore, key: str, ms: float) -> None:
+    store.put_leaf(
+        key,
+        Leaf(
+            search="S",
+            parameters={},
+            status=200,
+            counts=Counts(total=1, display=1),
+            bits=None,
+            order=None,
+            ms=ms,
+        ),
+    )
+
+
+def test_a_threshold_and_an_id_list_wait_for_their_own_leaf(store: FactStore) -> None:
+    _timed(store, "tm 1 9", 9000.0)
+    _timed(store, "ids", 300.0)
+    _timed(store, "other", 20.0)
+
+    assert latency_ms(_threshold("tm_count", "1", "9"), store) == 9000.0
+    assert latency_ms(_ids("G1"), store) == 300.0
+    tree = CombineNode(
+        op="UNION", left=_ids("G1"), right=_threshold("tm_count", "1", "9")
+    )
+    assert latency_ms(tree, store) == 9000.0

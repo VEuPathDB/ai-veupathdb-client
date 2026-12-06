@@ -38,6 +38,7 @@ def column_value(value: str | None) -> Decimal | None:
 
 class ThresholdNode(BaseModel, frozen=True):
     kind: Literal["threshold"] = "threshold"
+    key: str
     search: str
     organisms: frozenset[str]
     column: ThresholdColumn
@@ -50,6 +51,7 @@ class ThresholdNode(BaseModel, frozen=True):
 
 class IdListNode(BaseModel, frozen=True):
     kind: Literal["id_list"] = "id_list"
+    key: str
     ids: tuple[str, ...]
 
 
@@ -61,14 +63,12 @@ Node = Annotated[
 
 def leaf_keys(node: Node) -> list[str]:
     match node:
-        case LeafNode(key=key):
+        case LeafNode(key=key) | ThresholdNode(key=key) | IdListNode(key=key):
             return [key]
         case CombineNode(left=left, right=right):
             return [*leaf_keys(left), *leaf_keys(right)]
         case OrthologNode(input=source):
             return leaf_keys(source)
-        case ThresholdNode() | IdListNode():
-            return []
 
 
 CombineNode.model_rebuild()

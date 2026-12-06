@@ -11,7 +11,10 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from veupathdb.testing.wire.bench.facts import FactStore
-from veupathdb.testing.wire.bench.from_recordings import facts_from_wire, record_types
+from veupathdb.testing.wire.bench.from_recordings import (
+    facts_from_wire,
+    search_definitions,
+)
 from veupathdb.testing.wire.bench.inventory import class_of
 from veupathdb.testing.wire.models import Cassette, CassetteHeader, Exchange
 from veupathdb.testing.wire.store import WireStore
@@ -168,7 +171,7 @@ class Snapshot:
         self.record_types = _RECORD_TYPES.validate_json(
             (root / RECORD_TYPES).read_bytes()
         )
-        self.facts = FactStore.open(root / FACTS)
+        self.facts = FactStore.open_read_only(root / FACTS)
         sealed = _Sealed.of(self.manifest, root, self.facts)
         if sealed.sha() != self.manifest.sha:
             self.facts.close()
@@ -196,6 +199,8 @@ def store_sha(store: WireStore) -> str:
         digest.update(cassette.header.model_dump_json().encode())
         for exchange in cassette.exchanges:
             digest.update(exchange.model_dump_json().encode())
+            if exchange.response is not None:
+                store.read_body(exchange.response)
     return digest.hexdigest()
 
 
@@ -306,31 +311,23 @@ def _state(stores: Sequence[WireStore], host: str) -> list[_Held]:
     ]
 
 
-def _record_types(stores: Sequence[WireStore], host: str) -> dict[str, str]:
-    merged: dict[str, str] = {}
-    for store in stores:
-        for search, record_type in record_types(store, host).items():
-            held = merged.setdefault(search, record_type)
-            if held != record_type:
-                message = (
-                    f"search {search} is under record types {held} and {record_type}"
-                )
-                raise SnapshotRefusedError(message)
-    return dict(sorted(merged.items()))
-
-
 def _build(
-    stores: Sequence[WireStore], host: str, root: Path, assume: int | None
+    given: Sequence[WireStore], host: str, root: Path, assume: int | None
 ) -> SnapshotManifest:
-    inputs = [_input(store, host, assume) for store in stores]
+    read = sorted(
+        ((_input(store, host, assume), store) for store in given),
+        key=lambda pair: pair[0].sha,
+    )
+    inputs = [one for one, _ in read]
+    stores = [store for _, store in read]
     build = _one_build(inputs)
     held, superseded = _keyed(stores, host)
     keyed = _write_held(held, root / KEYED, KEYED)
     state = _write_held(_state(stores, host), root / STATE, STATE)
-    searches = _RECORD_TYPES.dump_json(_record_types(stores, host))
+    definitions = search_definitions(stores, host)
+    searches = _RECORD_TYPES.dump_json(dict(sorted(definitions.record_types.items())))
     (root / RECORD_TYPES).write_bytes(searches)
-    for store in stores:
-        facts_from_wire(store, host, root / FACTS)
+    facts_from_wire(stores, host, root / FACTS)
     with FactStore.open(root / FACTS) as facts:
         facts_sha = facts.digest()
     sealed = _Sealed(

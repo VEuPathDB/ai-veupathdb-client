@@ -173,8 +173,10 @@ def _element(element: str, facts: FactStore) -> list[int] | Missing:
 
 
 def _listed(node: IdListNode, facts: FactStore) -> _Listed | Missing:
-    if not facts.every_alias_table_read():
-        return Missing(what="the alias tables of the site are not all read")
+    if not facts.site_ids_read():
+        return Missing(
+            what="the record universes and alias tables of the site are not all read"
+        )
     seen: set[int] = set()
     order: list[int] | None = []
     for element in node.ids:

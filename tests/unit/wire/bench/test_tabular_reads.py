@@ -80,7 +80,7 @@ def store(tmp_path: Path) -> WireStore:
 
 def _facts(tmp_path: Path, store: WireStore) -> FactStore:
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, PLASMO, out)
+    facts_from_wire([store], PLASMO, out)
     return FactStore.open(out)
 
 
@@ -88,7 +88,7 @@ def test_a_universe_read_places_every_transcript_and_its_columns(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    read = _universe(wire, [PF], PF_ROWS)
+    _universe(wire, [PF], PF_ROWS)
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
@@ -103,7 +103,6 @@ def test_a_universe_read_places_every_transcript_and_its_columns(
             what="attribute source_id of 0"
         )
         assert facts.transcripts_in(PV) == Missing(what=f"record universe of {PV}")
-        assert facts.keyed(read.key()) == read.response
 
 
 def test_a_universe_of_two_organisms_marks_both(
@@ -135,7 +134,7 @@ def test_a_universe_row_of_an_organism_not_asked_for_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match=PV):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 @pytest.mark.parametrize(
@@ -153,7 +152,7 @@ def test_a_row_of_another_width_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="columns"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_universe_read_without_the_organism_column_is_refused(
@@ -164,18 +163,17 @@ def test_a_universe_read_without_the_organism_column_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="organism"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_tabular_report_of_another_search_is_ignored(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    read = _universe(wire, [PF], PF_ROWS, search="GenesByTransmembraneDomains")
+    _universe(wire, [PF], PF_ROWS, search="GenesByTransmembraneDomains")
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
-        assert facts.keyed(read.key()) is None
         assert facts.index.index_of("PF3D7_0000001.1") is None
         assert facts.transcripts_in(PF) == Missing(what=f"record universe of {PF}")
 
@@ -226,7 +224,7 @@ def test_a_pair_read_stores_the_input_genes_behind_each_target(
 ) -> None:
     wire = Recorder(store)
     _pair_strategy(wire, [PF], [PV])
-    read = _pair_read(wire, PAIR_ROWS)
+    _pair_read(wire, PAIR_ROWS)
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
@@ -241,7 +239,6 @@ def test_a_pair_read_stores_the_input_genes_behind_each_target(
         assert facts.relation(PF_PV, "PF3D7_0000003") == []
         syntenic = OrthologRead(source=PF, target=PV, syntenic=True)
         assert facts.relation(syntenic, "PF3D7_0000001") is None
-        assert facts.keyed(read.key()) == read.response
 
 
 def test_a_syntenic_pair_read_is_its_own_read(tmp_path: Path, store: WireStore) -> None:
@@ -262,7 +259,7 @@ def test_a_cut_orthologs_value_leaves_the_pair_unread(
     cut = ",".join(f"PF3D7_{i:07d}" for i in range(300))[:4000]
     wire = Recorder(store)
     _pair_strategy(wire, [PF], [PV])
-    read = _pair_read(wire, [PAIR_ROWS[0], [*PAIR_ROWS[1][:3], cut]])
+    _pair_read(wire, [PAIR_ROWS[0], [*PAIR_ROWS[1][:3], cut]])
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
@@ -270,7 +267,6 @@ def test_a_cut_orthologs_value_leaves_the_pair_unread(
         assert facts.cut(PF_PV)
         assert facts.relation(PF_PV, "PF3D7_0000001") is None
         assert facts.index.index_of("PVP01_0000001.1") is None
-        assert facts.keyed(read.key()) is None
 
 
 def test_a_value_just_under_the_cut_is_stored(tmp_path: Path, store: WireStore) -> None:
@@ -301,11 +297,10 @@ def test_a_tabular_report_on_another_tree_is_ignored(
 ) -> None:
     wire = Recorder(store)
     _pair_strategy(wire, source, target, leaf=leaf)
-    read = _pair_read(wire, PAIR_ROWS)
+    _pair_read(wire, PAIR_ROWS)
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
-        assert facts.keyed(read.key()) is None
         assert facts.index.index_of("PVP01_0000001.1") is None
 
 
@@ -323,7 +318,7 @@ def test_a_pair_read_without_the_orthologs_column_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="orthologs"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_tree_over_read_universes_and_a_read_pair_reproduces(
@@ -385,7 +380,7 @@ def test_a_universe_read_twice_with_another_value_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match=r"tm_count of PF3D7_0000002\.1"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 @pytest.mark.parametrize(
@@ -402,7 +397,7 @@ def test_a_threshold_column_that_is_not_a_number_is_refused_at_read(
     wire.cassette()
 
     with pytest.raises(ValueError, match=rf"{read.key()}.*PF3D7_0000002\.1"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_pair_read_placing_a_transcript_outside_a_read_universe_is_refused(
@@ -424,7 +419,7 @@ def test_a_pair_read_placing_a_transcript_outside_a_read_universe_is_refused(
         ValueError,
         match=rf"universe of {PV} and ortholog read {PF} -> {PV} syntenic=no.*PVP01_0000003\.1",
     ):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 ALIAS_HEADER = ["Gene ID", "Name/ID/Alias", "Type", "Source"]
@@ -456,7 +451,7 @@ def test_an_alias_read_stores_each_alias_and_marks_the_organism_read(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    read = _aliases(
+    _aliases(
         wire,
         [PF],
         [
@@ -471,7 +466,52 @@ def test_an_alias_read_stores_each_alias_and_marks_the_organism_read(
         assert facts.alias_genes("pfa0001W") == ["PF3D7_0000001"]
         assert facts.alias_genes("MSP1") == ["PF3D7_0000001", "PF3D7_0000002"]
         assert (facts.alias_read(PF), facts.alias_read(PV)) == (True, False)
-        assert facts.keyed(read.key()) == read.response
+
+
+def test_an_alias_read_of_two_organisms_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _aliases(wire, [PF, PV], [["PF3D7_0000001", "MSP1", "name", "PlasmoDB"]])
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="an alias read names 2 organisms"):
+        _facts(tmp_path, store)
+
+
+def test_an_alias_row_without_an_alias_is_refused_alone(
+    tmp_path: Path, store: WireStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    wire = Recorder(store)
+    read = _aliases(
+        wire,
+        [PF],
+        [
+            ["PF3D7_0000001", "N/A", "name", "PlasmoDB"],
+            ["PF3D7_0000002", "", "name", "PlasmoDB"],
+            ["PF3D7_0000002", "MSP2", "name", "PlasmoDB"],
+        ],
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.alias_genes("MSP2") == ["PF3D7_0000002"]
+        assert facts.alias_read(PF)
+    assert [record.getMessage() for record in caplog.records] == [
+        f"exchange {read.key()} row 1 of the alias table is refused: no alias",
+        f"exchange {read.key()} row 2 of the alias table is refused: no alias",
+    ]
+
+
+def test_an_alias_row_without_a_gene_is_refused_with_its_exchange(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    read = _aliases(wire, [PF], [["N/A", "MSP1", "name", "PlasmoDB"]])
+    wire.cassette()
+
+    with pytest.raises(ValueError, match=f"exchange {read.key()} row 1"):
+        _facts(tmp_path, store)
 
 
 def test_an_alias_read_of_another_header_is_refused(

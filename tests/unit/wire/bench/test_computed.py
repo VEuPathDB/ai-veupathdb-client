@@ -19,10 +19,10 @@ from veupathdb.testing.wire.bench.answer.model import (
     Miss,
     Sized,
 )
-from veupathdb.testing.wire.bench.facts import Leaf, UniverseRecord
+from veupathdb.testing.wire.bench.facts import FactStore, Leaf, UniverseRecord
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts, RecordId
-from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
+from veupathdb.testing.wire.bench.snapshot import FACTS, Snapshot, write_snapshot
 from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode, Node
 
 PF3D7 = "Plasmodium falciparum 3D7"
@@ -40,6 +40,8 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
         [WireStore(tmp_path / "wire")], PLASMO, tmp_path / "snap", assume_build=72
     )
     with Snapshot(tmp_path / "snap") as opened:
+        opened.facts.close()
+        opened.facts = FactStore.open(tmp_path / "snap" / FACTS)
         yield opened
 
 
@@ -715,7 +717,7 @@ def test_a_size_carries_its_slowest_leafs_latency(
 
 def _locus_universe(snapshot: Snapshot) -> dict[str, int]:
     snapshot.facts.put_site_organisms([PF3D7])
-    snapshot.facts.put_alias_read(PF3D7)
+    snapshot.facts.put_alias_table(PF3D7, [])
     return _universe(
         snapshot,
         [
@@ -749,7 +751,7 @@ def test_a_locus_tag_report_pages_in_input_order(
 ) -> None:
     _locus_universe(snapshot)
     trees.held[7] = IdListNode(
-        ids=("pf3d7_0300100", "PF3D7_0200100", "PF3D7_0100100.1")
+        key="ids", ids=("pf3d7_0300100", "PF3D7_0200100", "PF3D7_0100100.1")
     )
     body: JSONObject = {
         "reportConfig": {

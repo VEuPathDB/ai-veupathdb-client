@@ -181,22 +181,33 @@ _NULL = "N/A"
 _CUT = 4000
 
 
+class Tabular(BaseModel, frozen=True):
+    header: list[str]
+    rows: list[list[str | None]]
+
+
+def tabular(body: bytes, width: int | None = None) -> Tabular:
+    header, *lines = body.decode().splitlines()
+    columns = header.split("\t")
+    expected = len(columns) if width is None else width
+    rows: list[list[str | None]] = []
+    for line in [header, *lines]:
+        values = line.split("\t")
+        if len(values) != expected:
+            message = (
+                f"a tabular row has {len(values)} columns, not the {expected} asked for"
+            )
+            raise ValueError(message)
+        rows.append([None if value == _NULL else value for value in values])
+    return Tabular(header=columns, rows=rows[1:])
+
+
 class TabularConfig(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, extra="forbid", frozen=True)
 
     attributes: list[str]
     include_header: Literal[True]
     attachment_type: Literal["text", "plain"]
-
-    def _row(self, line: str) -> list[str]:
-        values = line.split("\t")
-        if len(values) != len(self.attributes):
-            message = (
-                f"a tabular row has {len(values)} columns,"
-                f" not the {len(self.attributes)} asked for"
-            )
-            raise ValueError(message)
-        return values
 
     def rows(
         self, body: bytes, required: frozenset[str]
@@ -205,14 +216,9 @@ class TabularConfig(BaseModel):
         if missing:
             message = f"a tabular report lacks columns {missing}"
             raise ValueError(message)
-        header, *lines = body.decode().splitlines()
-        self._row(header)
         return [
-            {
-                name: None if value == _NULL else value
-                for name, value in zip(self.attributes, self._row(line), strict=True)
-            }
-            for line in lines
+            dict(zip(self.attributes, row, strict=True))
+            for row in tabular(body, len(self.attributes)).rows
         ]
 
 
@@ -282,24 +288,16 @@ _ALIAS_COLUMNS = ("Gene ID", "Name/ID/Alias")
 
 
 class AliasRow(BaseModel, frozen=True):
-    gene: str = Field(min_length=1)
-    alias: str = Field(min_length=1)
+    gene: str | None
+    alias: str | None
 
 
 def alias_rows(body: bytes) -> list[AliasRow]:
-    header, *lines = body.decode().splitlines()
-    columns = header.split("\t")
-    if tuple(columns[: len(_ALIAS_COLUMNS)]) != _ALIAS_COLUMNS:
-        message = f"an alias table read with columns {columns}"
+    read = tabular(body)
+    if tuple(read.header[: len(_ALIAS_COLUMNS)]) != _ALIAS_COLUMNS:
+        message = f"an alias table read with columns {read.header}"
         raise ValueError(message)
-    rows: list[AliasRow] = []
-    for line in lines:
-        values = line.split("\t")
-        if len(values) != len(columns):
-            message = f"an alias table row has {len(values)} of {len(columns)} columns"
-            raise ValueError(message)
-        rows.append(AliasRow(gene=values[0], alias=values[1]))
-    return rows
+    return [AliasRow(gene=row[0], alias=row[1]) for row in read.rows]
 
 
 class _Term(_Plain):
@@ -369,8 +367,9 @@ class _TransmembraneParameters(_Bounded):
     min_tm: Decimal
     max_tm: Decimal
 
-    def node(self, search: str) -> ThresholdNode:
+    def node(self, key: str, search: str) -> ThresholdNode:
         return ThresholdNode(
+            key=key,
             search=search,
             organisms=frozenset(self.organism),
             column="tm_count",
@@ -390,8 +389,9 @@ class _ExonCountParameters(_Bounded):
     num_exons_gte: Decimal
     num_exons_lte: Decimal
 
-    def node(self, search: str) -> ThresholdNode:
+    def node(self, key: str, search: str) -> ThresholdNode:
         return ThresholdNode(
+            key=key,
             search=search,
             organisms=frozenset(self.organism),
             column=_EXON_COLUMNS[self.scope],
@@ -406,17 +406,20 @@ _THRESHOLDS: dict[str, type[_TransmembraneParameters | _ExonCountParameters]] = 
 }
 
 
-def threshold_node(search: str, parameters: dict[str, str]) -> ThresholdNode | None:
+def threshold_node(
+    record_type: str, search: str, parameters: dict[str, str]
+) -> ThresholdNode | None:
     shape = _THRESHOLDS.get(search)
     if shape is None:
         return None
-    return shape.model_validate(parameters).node(search)
+    key = leaf_key(record_type, search, parameters)
+    return shape.model_validate(parameters).node(key, search)
 
 
 def search_node(
     record_type: str, search: str, parameters: dict[str, str]
 ) -> LeafNode | ThresholdNode:
-    threshold = threshold_node(search, parameters)
+    threshold = threshold_node(record_type, search, parameters)
     if threshold is None:
         return LeafNode(key=leaf_key(record_type, search, parameters))
     return threshold

@@ -643,7 +643,10 @@ def test_a_locus_tag_step_over_a_case_dataset_is_an_id_list(
         },
     )
 
-    assert case.node(step) == IdListNode(ids=("PF3D7_0102600", "PF3D7_0100100.1"))
+    assert case.node(step) == IdListNode(
+        key=leaf_key("transcript", LOCUS_TAG, values),
+        ids=("PF3D7_0102600", "PF3D7_0100100.1"),
+    )
     assert _missed(unmade) == "dataset 400000099 is not in the case"
 
 

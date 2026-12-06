@@ -41,7 +41,7 @@ def _report(
 ) -> PilotReport:
     store = pilot_store(tmp_path, trees, left, dropped)
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, PLASMO, out)
+    facts_from_wire([store], PLASMO, out)
     plan = load_plan(WireStore(tmp_path / "plan"))
     with FactStore.open(out) as facts:
         return pilot_check(store, plan, PLASMO, facts)
@@ -281,7 +281,7 @@ def _empty_universe(tmp_path: Path, pair_read: bool) -> PilotReport:
     dropped = ["bench/universe/1-", *(f"bench/pairs/0{at}-" for at in (2, 3, 6, 7))]
     store = pilot_store(tmp_path, (EQUAL,), NONE_LEFT, dropped)
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, PLASMO, out)
+    facts_from_wire([store], PLASMO, out)
     plan = load_plan(WireStore(tmp_path / "plan"))
     with FactStore.open(out) as facts:
         facts.put_universe([PV], [])

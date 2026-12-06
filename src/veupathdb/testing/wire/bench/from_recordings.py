@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+import logging
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -56,6 +57,7 @@ from veupathdb.testing.wire.models import Cassette, Exchange
 from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk import WDKIdentifier, WDKStepTree
 
+_logger = logging.getLogger(__name__)
 _BOOLEAN = "boolean_question_"
 _TRANSCRIPT_BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
 _ORTHOLOGS = "GenesByOrthologs"
@@ -159,15 +161,17 @@ def _site_seen(store: WireStore, site_host: str) -> list[_Seen]:
     return [one for cassette in store.cassettes() for one in _seen(cassette, site_host)]
 
 
-def record_types(store: WireStore, site_host: str) -> dict[str, str]:
-    return _record_types(_site_seen(store, site_host))
-
-
-def search_definitions(store: WireStore, site_host: str) -> SearchDefinitions:
-    seen = _site_seen(store, site_host)
+def search_definitions(
+    stores: Sequence[WireStore], site_host: str
+) -> SearchDefinitions:
+    seen = {store.root: _site_seen(store, site_host) for store in stores}
     return SearchDefinitions(
-        record_types=_record_types(seen),
-        taking_a_step=frozenset(_taking_a_step(store, seen)),
+        record_types=_record_types([one for held in seen.values() for one in held]),
+        taking_a_step=frozenset(
+            search
+            for store in stores
+            for search in _taking_a_step(store, seen[store.root])
+        ),
     )
 
 
@@ -444,16 +448,32 @@ def _put_pair(
     return True
 
 
-def _put_aliases(facts: FactStore, request: SearchTableRequest, body: bytes) -> bool:
+def _aliases(body: bytes, key: str) -> list[tuple[str, str]]:
+    kept: list[tuple[str, str]] = []
+    for n, row in enumerate(alias_rows(body), 1):
+        where = f"exchange {key} row {n} of the alias table"
+        if not row.alias:
+            _logger.warning("%s is refused: no alias", where)
+        elif not row.gene:
+            message = f"{where} names no gene"
+            raise ValueError(message)
+        else:
+            kept.append((row.alias, row.gene))
+    return kept
+
+
+def _put_aliases(
+    facts: FactStore, request: SearchTableRequest, body: bytes, key: str
+) -> bool:
     if request.report_config.tables != [ALIAS_TABLE]:
         return False
     organisms = TaxonParameters.model_validate(
         request.search_config.parameters
     ).organism
-    for row in alias_rows(body):
-        facts.put_alias(row.alias, row.gene)
-    for organism in organisms:
-        facts.put_alias_read(organism)
+    if len(organisms) != 1:
+        message = f"an alias read names {len(organisms)} organisms"
+        raise ValueError(message)
+    facts.put_alias_table(organisms[0], _aliases(body, key))
     return True
 
 
@@ -483,6 +503,7 @@ def _stored_taxon(store: WireStore, facts: FactStore, seen: _Seen) -> bool:
                 facts,
                 SearchTableRequest.model_validate_json(body),
                 _response(store, seen.exchange),
+                seen.exchange.key(),
             )
         case shape if shape == _TAXON_DEFINITION:
             _put_site_organisms(facts, _response(store, seen.exchange))
@@ -545,18 +566,24 @@ def _read_back(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -
         steps.read_back(facts, step)
 
 
-def facts_from_wire(store: WireStore, site_host: str, out: Path) -> None:
-    definitions = search_definitions(store, site_host)
+def _from_store(
+    store: WireStore, site_host: str, facts: FactStore, definitions: SearchDefinitions
+) -> None:
+    for cassette in store.cassettes():
+        seen = list(_seen(cassette, site_host))
+        steps = _Steps(store, seen, definitions)
+        for one in seen:
+            steps.see(one)
+            _read_back(store, facts, steps, one)
+            if _stored(store, facts, steps, one):
+                facts.commit()
+
+
+def facts_from_wire(stores: Sequence[WireStore], site_host: str, out: Path) -> None:
+    definitions = search_definitions(stores, site_host)
     with FactStore.open(out) as facts:
-        for cassette in store.cassettes():
-            seen = list(_seen(cassette, site_host))
-            steps = _Steps(store, seen, definitions)
-            for one in seen:
-                steps.see(one)
-                _read_back(store, facts, steps, one)
-                if _stored(store, facts, steps, one):
-                    facts.put_keyed(one.exchange.key(), _sha(one.exchange))
-                    facts.commit()
+        for store in stores:
+            _from_store(store, site_host, facts, definitions)
 
 
 def _answer(store: WireStore, exchange: Exchange) -> ReportAnswer | Missing:
@@ -604,7 +631,9 @@ def searched_reports(
         if one.shape != _SEARCH_REPORT:
             continue
         request = SearchReportRequest.model_validate_json(one.exchange.request_bytes())
-        node = threshold_node(one.slots["{s}"], request.search_config.parameters)
+        node = threshold_node(
+            one.slots["{rt}"], one.slots["{s}"], request.search_config.parameters
+        )
         if node is None:
             continue
         reports.append(

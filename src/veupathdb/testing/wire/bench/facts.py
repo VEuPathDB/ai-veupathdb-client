@@ -61,10 +61,6 @@ CREATE TABLE IF NOT EXISTS relations (
 CREATE TABLE IF NOT EXISTS universes (
     organism TEXT PRIMARY KEY
 );
-CREATE TABLE IF NOT EXISTS keyed (
-    exchange_key TEXT PRIMARY KEY,
-    sha TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS parameter_values (
     search TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -73,9 +69,10 @@ CREATE TABLE IF NOT EXISTS parameter_values (
     PRIMARY KEY (search, name, sent)
 );
 CREATE TABLE IF NOT EXISTS aliases (
-    alias TEXT NOT NULL COLLATE NOCASE,
+    organism TEXT NOT NULL,
+    alias TEXT NOT NULL,
     gene TEXT NOT NULL,
-    PRIMARY KEY (alias, gene)
+    PRIMARY KEY (organism, alias, gene)
 );
 CREATE TABLE IF NOT EXISTS alias_reads (
     organism TEXT PRIMARY KEY
@@ -90,7 +87,6 @@ _DUMPS: dict[str, str] = {
     "alias_reads": "SELECT * FROM alias_reads",
     "aliases": "SELECT * FROM aliases",
     "attributes": "SELECT * FROM attributes",
-    "keyed": "SELECT * FROM keyed",
     "leaves": "SELECT * FROM leaves",
     "ortholog_cuts": "SELECT * FROM ortholog_cuts",
     "ortholog_reads": "SELECT * FROM ortholog_reads",
@@ -214,6 +210,12 @@ class FactStore:
         db.executescript(_SCHEMA)
         return cls(db)
 
+    @classmethod
+    def open_read_only(cls, path: Path) -> FactStore:
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
+        return cls(db)
+
     def commit(self) -> None:
         self._db.commit()
 
@@ -280,22 +282,22 @@ class FactStore:
             )
             raise ValueError(message)
 
-    def _kept(self, key: str, leaf: Leaf) -> bool:
+    def _kept(self, key: str, leaf: Leaf) -> Leaf:
         held = self.leaf(key)
         if held is None:
-            return False
+            return leaf
         fact = f"leaf {key}"
         _agree(fact, "counts", held.counts, leaf.counts)
         if held.bits is not None and leaf.bits is not None:
             _agree(fact, "records", held.bits, leaf.bits)
         if held.order is not None and leaf.order is not None:
             _agree(fact, "order", held.order, leaf.order)
-        return held.detail() > leaf.detail()
+        kept = held if held.detail() > leaf.detail() else leaf
+        return kept.model_copy(update={"ms": max(held.ms, leaf.ms)})
 
-    def put_leaf(self, key: str, leaf: Leaf) -> None:
-        self._check_leaf(key, leaf)
-        if self._kept(key, leaf):
-            return
+    def put_leaf(self, key: str, read: Leaf) -> None:
+        self._check_leaf(key, read)
+        leaf = self._kept(key, read)
         self._db.execute(
             "INSERT OR REPLACE INTO leaves (key, search, parameters, status, total,"
             " display, bits, record_order, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -502,33 +504,34 @@ class FactStore:
         ).fetchone()
         return row is not None
 
-    def put_keyed(self, exchange_key: str, sha: str) -> None:
-        self._db.execute(
-            "INSERT OR REPLACE INTO keyed (exchange_key, sha) VALUES (?, ?)",
-            (exchange_key, sha),
+    def put_alias_table(
+        self, organism: str, aliases: Sequence[tuple[str, str]]
+    ) -> None:
+        read = frozenset(aliases)
+        if self.alias_read(organism):
+            held = self._db.execute(
+                "SELECT alias, gene FROM aliases WHERE organism = ?", (organism,)
+            ).fetchall()
+            _agree(
+                f"alias table of {organism}",
+                "rows",
+                frozenset((str(row[0]), str(row[1])) for row in held),
+                read,
+            )
+            return
+        self._db.executemany(
+            "INSERT INTO aliases (organism, alias, gene) VALUES (?, ?, ?)",
+            [(organism, alias, gene) for alias, gene in sorted(read)],
         )
-
-    def keyed(self, exchange_key: str) -> str | None:
-        row = self._db.execute(
-            "SELECT sha FROM keyed WHERE exchange_key = ?", (exchange_key,)
-        ).fetchone()
-        return None if row is None else str(row[0])
-
-    def put_alias(self, alias: str, gene: str) -> None:
-        self._db.execute(
-            "INSERT OR IGNORE INTO aliases (alias, gene) VALUES (?, ?)", (alias, gene)
-        )
+        self._db.execute("INSERT INTO alias_reads (organism) VALUES (?)", (organism,))
 
     def alias_genes(self, alias: str) -> list[str]:
         rows = self._db.execute(
-            "SELECT DISTINCT gene FROM aliases WHERE alias = ? ORDER BY gene", (alias,)
+            "SELECT DISTINCT gene FROM aliases WHERE alias = ? COLLATE NOCASE"
+            " ORDER BY gene",
+            (alias,),
         ).fetchall()
         return [str(row[0]) for row in rows]
-
-    def put_alias_read(self, organism: str) -> None:
-        self._db.execute(
-            "INSERT OR IGNORE INTO alias_reads (organism) VALUES (?)", (organism,)
-        )
 
     def alias_read(self, organism: str) -> bool:
         row = self._db.execute(
@@ -550,9 +553,11 @@ class FactStore:
             [(organism,) for organism in organisms],
         )
 
-    def every_alias_table_read(self) -> bool:
+    def site_ids_read(self) -> bool:
         organisms = self.site_organisms()
-        return bool(organisms) and all(self.alias_read(o) for o in organisms)
+        return bool(organisms) and all(
+            self.alias_read(o) and self.universe_read(o) for o in organisms
+        )
 
     def put_parameter_value(self, search: str, name: str, sent: str, read: str) -> None:
         held = self.parameter_value(search, name, sent)

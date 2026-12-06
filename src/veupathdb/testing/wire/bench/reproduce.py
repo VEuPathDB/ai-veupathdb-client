@@ -212,7 +212,7 @@ def verdicts_of(one: EvaluatedReport, facts: FactStore) -> list[Verdict]:
 def evaluated_reports(
     store: WireStore, site_host: str, facts: FactStore
 ) -> Iterator[EvaluatedReport]:
-    definitions = search_definitions(store, site_host)
+    definitions = search_definitions([store], site_host)
     for cassette in store.cassettes():
         reports = [
             *recorded_reports(store, cassette, site_host, definitions),

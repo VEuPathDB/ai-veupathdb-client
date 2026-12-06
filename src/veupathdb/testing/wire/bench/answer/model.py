@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from veupathdb.testing.wire.bench.inventory import Shape, shape_of, slots_of
+from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
@@ -205,7 +206,7 @@ class CaseState:
         ids = self.datasets.get(given)
         if ids is None:
             return Miss(reason=f"dataset {given} is not in the case")
-        return IdListNode(ids=tuple(ids))
+        return IdListNode(key=leaf_key(record_type, search, parameters), ids=tuple(ids))
 
     def reported(self, step_id: int) -> None:
         step = self.steps.get(step_id)

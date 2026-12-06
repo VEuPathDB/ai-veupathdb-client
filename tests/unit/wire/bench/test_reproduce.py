@@ -57,7 +57,7 @@ def store(tmp_path: Path) -> WireStore:
 
 def _verdicts(tmp_path: Path, store: WireStore) -> list[Verdict]:
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, PLASMO, out)
+    facts_from_wire([store], PLASMO, out)
     with FactStore.open(out) as facts:
         return reproduce(store, PLASMO, facts)
 
@@ -113,7 +113,7 @@ def test_a_whole_read_whose_ids_disagree_with_its_count_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="records total=2 display=1"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_combine_of_two_whole_leaves_reproduces(
@@ -284,7 +284,7 @@ def test_an_orthologs_step_reproduces_over_a_read_pair(
     _read(wire, 4, VIVAX, 1, 1)
     wire.cassette()
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, PLASMO, out)
+    facts_from_wire([store], PLASMO, out)
 
     with FactStore.open(out) as facts:
         facts.put_universe(
@@ -376,7 +376,7 @@ def test_a_threshold_leaf_reproduces_from_stored_columns(
 ) -> None:
     _threshold_read(store)
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, PLASMO, out)
+    facts_from_wire([store], PLASMO, out)
 
     with FactStore.open(out) as facts:
         facts.put_universe(

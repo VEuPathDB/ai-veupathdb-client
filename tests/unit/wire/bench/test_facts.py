@@ -75,8 +75,7 @@ def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
         store.put_leaf("leaf-1", leaf)
         store.put_universe([PF], [_in(PF, "G1", "G1.1", note="x", product=None)])
         store.put_relations(PF_PV, [_to("G1", 2)])
-        store.put_keyed("exchange-1", "ab" * 32)
-        store.put_alias("PF3D7_OLD", "G1")
+        store.put_alias_table(PF, [("PF3D7_OLD", "G1")])
     with FactStore.open(path) as reopened:
         stored = reopened.leaf("leaf-1")
         assert stored == leaf
@@ -97,8 +96,6 @@ def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
         )
         assert reopened.universe_read("Plasmodium falciparum 3D7")
         assert not reopened.universe_read("Toxoplasma gondii ME49")
-        assert reopened.keyed("exchange-1") == "ab" * 32
-        assert reopened.keyed("exchange-2") is None
         assert reopened.alias_genes("PF3D7_OLD") == ["G1"]
         assert reopened.alias_genes("PF3D7_NONE") == []
         assert reopened.leaf("leaf-2") is None
@@ -217,10 +214,10 @@ def _fill_commit_then_stop(path: Path) -> None:
     with FactStore.open(path) as store:
         _targets(store, 1)
         store.put_relations(PF_PV, [_to("G1", 0)])
-        store.put_alias("PF3D7_OLD", "G1")
+        store.put_alias_table(PF, [("PF3D7_OLD", "G1")])
         store.commit()
         store.put_relations(late, [_to("V0", 0)])
-        store.put_alias("PF3D7_LATE", "G1")
+        store.put_alias_table(PV, [("PF3D7_LATE", "G1")])
         raise _FillStoppedError
 
 
@@ -439,21 +436,20 @@ def test_a_cut_pair_read_is_marked_and_stays_unread(tmp_path: Path) -> None:
         assert reopened.relation(PF_PV, "G1") is None
 
 
-def _written(path: Path, keys: list[str]) -> str:
+def _written(path: Path, keys: list[str], aliases: list[tuple[str, str]]) -> str:
     with FactStore.open(path) as store:
         store.index.add(_record("G1", "G1.1"))
         store.index.add(_record("G1", "G1.2"))
         store.index.add(_record("G2", "G2.1"))
         for key in keys:
             store.put_leaf(key, _leaf(FrozenBitMap([0, 1, 2]), [2, 0, 1]))
-        store.put_alias("b", "G2")
-        store.put_alias("a", "G1")
+        store.put_alias_table(PF, aliases)
         return store.digest()
 
 
 def test_the_digest_does_not_depend_on_the_order_of_writes(tmp_path: Path) -> None:
-    one = _written(tmp_path / "one.sqlite", ["x", "y", "z"])
-    two = _written(tmp_path / "two.sqlite", ["z", "x", "y"])
+    one = _written(tmp_path / "one.sqlite", ["x", "y", "z"], [("b", "G2"), ("a", "G1")])
+    two = _written(tmp_path / "two.sqlite", ["z", "x", "y"], [("a", "G1"), ("b", "G2")])
 
     assert one == two
     with (
@@ -467,30 +463,47 @@ def test_an_alias_is_matched_without_case_and_may_name_two_genes(
     tmp_path: Path,
 ) -> None:
     with FactStore.open(tmp_path / "facts.sqlite") as store:
-        store.put_alias("Shared", "G2")
-        store.put_alias("SHARED", "G1")
-        store.put_alias("shared", "G1")
+        store.put_alias_table(PF, [("Shared", "G2"), ("SHARED", "G1")])
+        store.put_alias_table(PV, [("shared", "G1")])
 
         assert store.alias_genes("sHaReD") == ["G1", "G2"]
         assert store.alias_genes("share") == []
 
 
-def test_every_alias_table_is_read_only_once_each_site_organism_is(
+def test_the_site_ids_are_read_once_each_organism_has_its_universe_and_aliases(
     tmp_path: Path,
 ) -> None:
     with FactStore.open(tmp_path / "facts.sqlite") as store:
-        before = store.every_alias_table_read()
+        before = store.site_ids_read()
         store.put_site_organisms([PF, PV])
-        store.put_alias_read(PF)
-        partly = store.every_alias_table_read()
-        store.put_alias_read(PV)
+        store.put_alias_table(PF, [])
+        store.put_alias_table(PV, [])
+        aliases_only = store.site_ids_read()
+        store.put_universe([PF], [])
+        partly = store.site_ids_read()
+        store.put_universe([PV], [])
 
-        assert (before, partly, store.every_alias_table_read()) == (
+        assert (before, aliases_only, partly, store.site_ids_read()) == (
+            False,
             False,
             False,
             True,
         )
         assert store.alias_read(PF)
+
+
+def test_a_second_alias_read_of_an_organism_must_agree(tmp_path: Path) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        store.put_alias_table(PF, [("OLD1", "G1"), ("OLD2", "G1")])
+        store.put_alias_table(PF, [("OLD2", "G1"), ("OLD1", "G1")])
+        for other in (
+            [("OLD1", "G1")],
+            [("OLD1", "G1"), ("OLD2", "G1"), ("OLD1", "G2")],
+        ):
+            with pytest.raises(ValueError, match=f"alias table of {PF}"):
+                store.put_alias_table(PF, other)
+
+        assert store.alias_genes("OLD1") == ["G1"]
 
 
 def test_two_site_organism_lists_that_disagree_are_refused(tmp_path: Path) -> None:
@@ -499,3 +512,26 @@ def test_two_site_organism_lists_that_disagree_are_refused(tmp_path: Path) -> No
         store.put_site_organisms([PV, PF])
         with pytest.raises(ValueError, match="site organisms"):
             store.put_site_organisms([PF])
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (_leaf(None, None), _leaf(FrozenBitMap([0, 1, 2]), [2, 0, 1])),
+        (_leaf(FrozenBitMap([0, 1, 2]), [2, 0, 1]), _leaf(None, None)),
+    ],
+)
+@pytest.mark.parametrize(("slow", "fast"), [(12000.0, 2000.0), (2000.0, 12000.0)])
+def test_a_leaf_read_twice_keeps_the_longer_time(
+    tmp_path: Path, first: Leaf, second: Leaf, slow: float, fast: float
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        for gene, transcript in (("G1", "G1.1"), ("G1", "G1.2"), ("G2", "G2.1")):
+            store.index.add(_record(gene, transcript))
+        store.put_leaf("k", first.model_copy(update={"ms": slow}))
+        store.put_leaf("k", second.model_copy(update={"ms": fast}))
+
+        leaf = store.leaf("k")
+    assert leaf is not None
+    assert leaf.ms == 12000.0
+    assert leaf.bits == FrozenBitMap([0, 1, 2])

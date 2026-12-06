@@ -49,7 +49,11 @@ class WireStore:
         return sha
 
     def read_body(self, sha: str) -> bytes:
-        return gzip.decompress(self._body_path(sha).read_bytes())
+        body = gzip.decompress(self._body_path(sha).read_bytes())
+        if hashlib.sha256(body).hexdigest() != sha:
+            message = f"body {sha} does not match its hash"
+            raise ValueError(message)
+        return body
 
     def read_cassette(self, cassette: str) -> Cassette | None:
         path = self._cassette_path(cassette)

@@ -1,3 +1,4 @@
+import gzip
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -134,3 +135,13 @@ def test_an_exchange_takes_only_an_uppercase_verb(method: str) -> None:
         _exchange(0, None).model_copy(update={}).model_validate(
             {**_exchange(0, None).model_dump(), "method": method}
         )
+
+
+def test_a_body_that_does_not_match_its_hash_is_refused(tmp_path: Path) -> None:
+    store = WireStore(tmp_path)
+    sha = store.put_body(b'["gene"]')
+    (path,) = (tmp_path / "bodies").rglob("*.gz")
+    path.write_bytes(gzip.compress(b'["other"]'))
+
+    with pytest.raises(ValueError, match=f"body {sha} does not match its hash"):
+        store.read_body(sha)

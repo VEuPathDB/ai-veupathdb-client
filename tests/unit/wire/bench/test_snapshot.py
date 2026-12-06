@@ -1,3 +1,5 @@
+import gzip
+import sqlite3
 from datetime import timedelta
 from pathlib import Path
 
@@ -158,7 +160,7 @@ def test_two_inputs_that_place_a_search_under_two_record_types_are_refused(
     wire.add("GET", f"{SERVICE}/record-types/gene/searches/{SIGNALP}", response={})
     _write(second, wire, "t/gene")
 
-    with pytest.raises(SnapshotRefusedError, match=SIGNALP):
+    with pytest.raises(ValueError, match=SIGNALP):
         write_snapshot([first, second], PLASMO, tmp_path / "snap")
 
 
@@ -372,7 +374,7 @@ def test_a_snapshot_changed_after_writing_is_refused_on_open(tmp_path: Path) -> 
     with Snapshot(tmp_path / "snap") as opened:
         assert opened.manifest.sha == _manifest(tmp_path / "snap").sha
     with FactStore.open(tmp_path / "snap" / FACTS) as facts:
-        facts.put_alias("PF3D7_X", "PF3D7_0100100")
+        facts.put_alias_table("Plasmodium vivax P01", [("PF3D7_X", "PF3D7_0100100")])
 
     with pytest.raises(SnapshotRefusedError, match="does not match its manifest"):
         Snapshot(tmp_path / "snap")
@@ -396,3 +398,85 @@ def test_the_command_takes_an_assumed_build(tmp_path: Path) -> None:
     )
 
     assert _manifest(tmp_path / "snap").inputs[0].assumed
+
+
+def test_a_body_replaced_after_writing_is_refused_on_open(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+    (body,) = (tmp_path / "snap" / KEYED / "bodies").rglob("*.gz")
+    body.write_bytes(gzip.compress(b'[{"urlSegment": "SOMETHING_ELSE"}]'))
+
+    with pytest.raises(ValueError, match="does not match its hash"):
+        Snapshot(tmp_path / "snap")
+
+
+def test_the_sha_does_not_depend_on_the_order_of_the_inputs(tmp_path: Path) -> None:
+    first = _input(tmp_path / "a", [])
+    _counted(first, SIGNALP, SIGNALP_VALUES, 442)
+    second = _input(tmp_path / "b", [])
+    wire = Recorder(second)
+    wire.step(7, TM, TM_VALUES)
+    _write(second, wire, "t/step")
+
+    write_snapshot([first, second], PLASMO, tmp_path / "one")
+    write_snapshot([second, first], PLASMO, tmp_path / "two")
+
+    assert _manifest(tmp_path / "one") == _manifest(tmp_path / "two")
+
+
+def test_a_step_of_a_transform_defined_in_another_input_is_no_leaf(
+    tmp_path: Path,
+) -> None:
+    span = "GenesBySpanLogic"
+    values = {"span_a": "", "span_b": "", "span_operation": "overlap"}
+    defining = WireStore(tmp_path / "a")
+    wire = Recorder(defining)
+    wire.add(
+        "GET",
+        f"{CATALOG}/{span}",
+        response={
+            "searchData": {
+                "urlSegment": span,
+                "parameters": [
+                    {"name": "span_a", "type": "input-step"},
+                    {"name": "span_b", "type": "input-step"},
+                    {"name": "span_operation", "type": "single-pick-vocabulary"},
+                ],
+            }
+        },
+    )
+    _write(defining, wire, "t/defining")
+    stepping = WireStore(tmp_path / "b")
+    wire = Recorder(stepping)
+    wire.add(
+        "POST",
+        f"{CATALOG}/{span}/reports/standard",
+        {"searchConfig": {"parameters": values}, "reportConfig": COUNT_ONLY},
+        report([], 4, 4),
+    )
+    wire.step(5, span, values)
+    wire.add(
+        "POST",
+        f"{SERVICE}/users/900000001/steps/5/reports/standard",
+        {"reportConfig": COUNT_ONLY},
+        report([], 1, 1),
+    )
+    _write(stepping, wire, "t/step")
+
+    write_snapshot([defining, stepping], PLASMO, tmp_path / "snap")
+
+    with Snapshot(tmp_path / "snap") as snapshot:
+        leaf = snapshot.facts.leaf(leaf_key("transcript", span, values))
+    assert leaf is not None
+    assert leaf.counts == Counts(total=4, display=4)
+
+
+def test_the_facts_of_a_snapshot_are_read_only(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+
+    with (
+        Snapshot(tmp_path / "snap") as snapshot,
+        pytest.raises(sqlite3.OperationalError, match="readonly"),
+    ):
+        snapshot.facts.put_site_organisms(["Plasmodium falciparum 3D7"])

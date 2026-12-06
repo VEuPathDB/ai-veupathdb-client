@@ -47,7 +47,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import threshold_node
 
 def _facts(tmp_path: Path, store: WireStore, host: str = PLASMO) -> FactStore:
     out = tmp_path / "facts.sqlite"
-    facts_from_wire(store, host, out)
+    facts_from_wire([store], host, out)
     return FactStore.open(out)
 
 
@@ -69,7 +69,7 @@ def _whole_step_read(wire: Recorder, records: list[tuple[str, str]]) -> Exchange
 
 def test_a_count_read_makes_a_count_only_leaf(tmp_path: Path, store: WireStore) -> None:
     wire = Recorder(store)
-    read = wire.add(
+    wire.add(
         "POST",
         f"{SERVICE}/record-types/transcript/searches/{SIGNALP}/reports/standard",
         {
@@ -90,14 +90,13 @@ def test_a_count_read_makes_a_count_only_leaf(tmp_path: Path, store: WireStore) 
             order=None,
             ms=12.0,
         )
-        assert facts.keyed(read.key()) == read.response
 
 
 def test_a_whole_step_read_makes_a_leaf_with_bits(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    read = _whole_step_read(wire, transcripts(116, 1))
+    _whole_step_read(wire, transcripts(116, 1))
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
@@ -108,7 +107,6 @@ def test_a_whole_step_read_makes_a_leaf_with_bits(
         assert facts.index.counts(leaf.bits) == Counts(total=117, display=116)
         assert leaf.order == list(range(117))
         assert facts.index.record(116).transcript == "PF3D7_0000000.2"
-        assert facts.keyed(read.key()) == read.response
 
 
 def test_a_representative_read_of_a_multi_transcript_step_makes_no_bits(
@@ -209,7 +207,7 @@ def test_two_reads_that_disagree_on_a_count_are_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="counts"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_read_after_a_parameter_edit_keys_the_new_values(
@@ -296,7 +294,7 @@ def test_an_orthologs_table_read_is_not_a_fact(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store, TOXO)
-    read = _orthologs_read(
+    _orthologs_read(
         wire,
         [
             {
@@ -311,18 +309,16 @@ def test_an_orthologs_table_read_is_not_a_fact(
     wire.cassette()
 
     with _facts(tmp_path, store, TOXO) as facts:
-        assert facts.keyed(read.key()) is None
         assert facts.index.index_of("NCLIV_010730-t26_1") is None
 
 
 def test_another_site_is_ignored(tmp_path: Path, store: WireStore) -> None:
     wire = Recorder(store, TOXO)
-    read = _whole_step_read(wire, transcripts(116, 1))
+    _whole_step_read(wire, transcripts(116, 1))
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
         assert facts.leaf(leaf_key("transcript", SIGNALP, SIGNALP_VALUES)) is None
-        assert facts.keyed(read.key()) is None
         assert facts.index.index_of("PF3D7_0000000.1") is None
 
 
@@ -340,7 +336,9 @@ def _reports(store: WireStore, wire: Recorder, *steps: int) -> list[StepReport]:
             report([], 1, 1),
         )
     cassette = wire.cassette()
-    return recorded_reports(store, cassette, PLASMO, search_definitions(store, PLASMO))
+    return recorded_reports(
+        store, cassette, PLASMO, search_definitions([store], PLASMO)
+    )
 
 
 def _trees(store: WireStore, wire: Recorder, *steps: int) -> list[Node | Missing]:
@@ -617,7 +615,7 @@ def test_a_step_created_with_a_filter_or_weight_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="search config sends"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_search_report_with_a_filter_is_refused(
@@ -639,7 +637,7 @@ def test_a_search_report_with_a_filter_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="search config sends filters"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_an_edit_that_sends_a_weight_is_refused(
@@ -656,7 +654,7 @@ def test_an_edit_that_sends_a_weight_is_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="search config sends weight"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_the_default_transcript_filter_alone_is_accepted(
@@ -703,7 +701,7 @@ def test_two_whole_reads_with_other_ids_are_refused(
     wire.cassette()
 
     with pytest.raises(ValueError, match="records"):
-        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+        facts_from_wire([store], PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_step_read_before_its_search_path_still_makes_a_leaf(
@@ -722,7 +720,7 @@ def test_a_step_read_before_its_search_path_still_makes_a_leaf(
 
     with _facts(tmp_path, store) as facts:
         assert facts.leaf(SIGNALP_LEAF.key) is not None
-    definitions = search_definitions(store, PLASMO)
+    definitions = search_definitions([store], PLASMO)
     assert [
         one.tree for one in recorded_reports(store, cassette, PLASMO, definitions)
     ] == [SIGNALP_LEAF]
@@ -815,6 +813,7 @@ def test_a_recorded_transmembrane_leaf_is_a_threshold(store: WireStore) -> None:
 
     assert _trees(store, wire, 2) == [
         ThresholdNode(
+            key=leaf_key("transcript", TM, TM_VALUES),
             search=TM,
             organisms=frozenset({PF}),
             column="tm_count",
@@ -839,8 +838,11 @@ def test_an_exon_count_leaf_reads_the_column_of_its_scope(
         "num_exons_gte": "2",
         "num_exons_lte": "3.5",
     }
-    assert threshold_node(EXONS, parameters) == ThresholdNode.model_validate(
+    assert threshold_node(
+        "transcript", EXONS, parameters
+    ) == ThresholdNode.model_validate(
         {
+            "key": leaf_key("transcript", EXONS, parameters),
             "search": EXONS,
             "organisms": [PF, "Plasmodium vivax P01"],
             "column": column,
@@ -851,8 +853,8 @@ def test_an_exon_count_leaf_reads_the_column_of_its_scope(
 
 
 def test_another_search_is_no_threshold() -> None:
-    assert threshold_node(SIGNALP, SIGNALP_VALUES) is None
-    assert threshold_node(GO, GO_VALUES) is None
+    assert threshold_node("transcript", SIGNALP, SIGNALP_VALUES) is None
+    assert threshold_node("transcript", GO, GO_VALUES) is None
 
 
 @pytest.mark.parametrize(
@@ -867,7 +869,7 @@ def test_a_threshold_leaf_with_other_parameters_is_refused(
     parameters: dict[str, str],
 ) -> None:
     with pytest.raises(ValidationError):
-        threshold_node(TM, parameters)
+        threshold_node("transcript", TM, parameters)
 
 
 def _read_back(wire: Recorder, step: int, parameters: dict[str, str]) -> None:

@@ -135,7 +135,7 @@ def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore
         raise SystemExit(message)
     with tempfile.TemporaryDirectory() as scratch:
         out = kept or Path(scratch) / "facts.sqlite"
-        facts_from_wire(store, site, out)
+        facts_from_wire([store], site, out)
         with FactStore.open(out) as facts:
             yield facts
 
