@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 import fcntl
 import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
-from typing import Protocol
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -23,6 +21,8 @@ from pydantic import (
 )
 
 from veupathdb.domain.parameters.wdk_vocab import WDKVocabulary, flatten_vocab
+from veupathdb.testing.wire.bench.clock import Clock
+from veupathdb.testing.wire.bench.fill_pace import Pace, fill_headers
 from veupathdb.testing.wire.bench.plan import (
     DEFINITIONS,
     PLAN_PREFIX,
@@ -57,6 +57,7 @@ _OK = 200
 _ROLLING = timedelta(hours=24)
 FILL_LEFT = "fill-left.json"
 _STRATEGY = f"{STRATEGIES}/"
+_TIMEOUT_SECONDS = 300.0
 
 
 class BudgetStopError(RequestNotSentError):
@@ -75,24 +76,10 @@ class _DefinitionError(ValueError):
     pass
 
 
-class Clock(Protocol):
-    def now(self) -> datetime: ...
-
-    async def sleep(self, seconds: float) -> None: ...
-
-
-class SystemClock:
-    def now(self) -> datetime:
-        return datetime.now(UTC)
-
-    async def sleep(self, seconds: float) -> None:
-        await asyncio.sleep(seconds)
-
-
 class Limits(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    cap: int = 10_000
+    cap: int = Field(default=10_000, ge=1, le=35_000)
     gap_seconds: float = 0.25
     failures: int = 3
     refusals: int = 5
@@ -122,7 +109,6 @@ class Budget:
         self._failures = 0
         self._refusals = 0
         self._latencies: list[float] = []
-        self._last: datetime | None = None
 
     @contextmanager
     def hold(self) -> Iterator[None]:
@@ -212,14 +198,12 @@ class Budget:
         self._room(method)
         if not self.window_open():
             self._stop("the off-hours window closed")
-        if self.stopped and not self._sweeping(method):
+        if self.refuses(method):
             raise BudgetStopError(self.stopped)
-        if self._last is not None:
-            waited = (self.clock.now() - self._last).total_seconds()
-            if waited < self.limits.gap_seconds:
-                await self.clock.sleep(self.limits.gap_seconds - waited)
-        self._last = self.clock.now()
-        self._count_one(self._last)
+        self._count_one(self.clock.now())
+
+    def refuses(self, method: str) -> bool:
+        return bool(self.stopped) and not self._sweeping(method)
 
     def record(self, method: str, status: int | None, seconds: float) -> None:
         failed = status is None or status >= _SERVER_ERROR
@@ -247,9 +231,23 @@ class BudgetTransport(httpx.AsyncBaseTransport):
     def __init__(self, budget: Budget, inner: httpx.AsyncBaseTransport) -> None:
         self.budget = budget
         self.inner = inner
+        self.pace = Pace(budget.clock, budget.limits.gap_seconds)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        await self.budget.admit(request.method)
+        site = self.pace.site(request.url.host)
+        async with site.lock:
+            while True:
+                await self.pace.keep_gap(site)
+                await self.budget.admit(request.method)
+                async with self.pace.across:
+                    response = await self._sent(request)
+                wait = self.pace.backoff(site, response)
+                if wait is None or self.budget.refuses(request.method):
+                    return response
+                await response.aclose()
+                await self.budget.clock.sleep(wait)
+
+    async def _sent(self, request: httpx.Request) -> httpx.Response:
         started = self.budget.clock.now()
         try:
             response = await self.inner.handle_async_request(request)
@@ -265,6 +263,14 @@ class BudgetTransport(httpx.AsyncBaseTransport):
 
     async def aclose(self) -> None:
         await self.inner.aclose()
+
+
+def fill_client(budget: Budget, inner: httpx.AsyncBaseTransport) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=_TIMEOUT_SECONDS,
+        headers=fill_headers(),
+        transport=BudgetTransport(budget, inner),
+    )
 
 
 class Account(BaseModel):

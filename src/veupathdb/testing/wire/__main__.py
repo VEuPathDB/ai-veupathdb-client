@@ -11,21 +11,21 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.bench.answer.addon import SLOW_COUNT_SECONDS, AnswerAddon
+from veupathdb.testing.wire.bench.clock import SystemClock
 from veupathdb.testing.wire.bench.conform import conform
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import (
     Account,
     Budget,
-    BudgetTransport,
     FillRefusedError,
     Limits,
-    SystemClock,
     fill,
+    fill_client,
 )
 from veupathdb.testing.wire.bench.fill_plan import (
     ORGANISMS,
@@ -112,7 +112,18 @@ def _parser() -> argparse.ArgumentParser:
     filling.add_argument("--out", type=Path, required=True)
     filling.add_argument("--approved", required=True)
     filling.add_argument("--counter", type=Path, default=_COUNTER)
+    filling.add_argument(
+        "--day-cap", dest="limits", metavar="CAP", type=_limits, default=Limits()
+    )
     return parser
+
+
+def _limits(cap: str) -> Limits:
+    try:
+        return Limits.model_validate({"cap": cap})
+    except ValidationError as error:
+        message = f"a day cap of {cap}: {error.errors()[0]['msg']}"
+        raise argparse.ArgumentTypeError(message) from error
 
 
 def _plan(args: argparse.Namespace) -> None:
@@ -190,11 +201,8 @@ def _checked(args: argparse.Namespace) -> int:
 async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
     plan = load_plan(WireStore(args.plan))
     inputs = plan.inputs
-    budget = Budget(args.counter, SystemClock(), Limits())
-    transport = BudgetTransport(budget, httpx.AsyncHTTPTransport())
-    async with httpx.AsyncClient(
-        timeout=_TIMEOUT_SECONDS, headers=user_agent_header(), transport=transport
-    ) as client:
+    budget = Budget(args.counter, SystemClock(), args.limits)
+    async with fill_client(budget, httpx.AsyncHTTPTransport()) as client:
         session = WdkSession({inputs.host: inputs.base_url()}, client)
         account = Account(email=email, password=SecretStr(password), host=inputs.host)
         try:

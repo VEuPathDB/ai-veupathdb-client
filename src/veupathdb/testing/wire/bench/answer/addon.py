@@ -30,7 +30,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     Miss,
 )
 from veupathdb.testing.wire.bench.answer.route import FAMILIES, family_of
-from veupathdb.testing.wire.bench.fill import Clock, SystemClock
+from veupathdb.testing.wire.bench.clock import Clock, SystemClock
 from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.models import Exchange
