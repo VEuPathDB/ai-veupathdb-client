@@ -128,7 +128,7 @@ def _representatives(bits: FrozenBitMap, facts: FactStore) -> FrozenBitMap | Mis
 
 
 def _shown(
-    node: Node, answer: Answer, facts: FactStore, *, view: bool
+    node: Node, answer: Answer, config: ReportConfig, facts: FactStore, *, view: bool
 ) -> _Shown | Miss:
     order = unordered(node) if answer.order is None else answer.order
     counts = answer.counts
@@ -142,6 +142,14 @@ def _shown(
         )
     if answer.bits is None:
         return Miss(reason="records of the answer for the view")
+    if config.counts_only():
+        return _Shown(
+            total=counts.total,
+            display=counts.display,
+            view=counts.display,
+            display_view=counts.display,
+            order=order,
+        )
     kept = _representatives(answer.bits, facts)
     if isinstance(kept, Missing):
         return Miss(reason=kept.what)
@@ -189,7 +197,7 @@ def _record(i: int, names: list[str], facts: FactStore) -> _Record | Missing:
 
 def _picked(shown: _Shown, config: ReportConfig) -> list[int] | Missing:
     window = config.pagination
-    if window is not None and window.num_records == 0:
+    if config.counts_only():
         return []
     if isinstance(shown.order, Missing) or window is None:
         return shown.order
@@ -237,7 +245,7 @@ def _served(node: Node, sent: ReportRequest, facts: FactStore) -> Answered | Mis
     answer = evaluate(node, facts)
     if isinstance(answer, Missing):
         return Miss(reason=answer.what)
-    shown = _shown(node, answer, facts, view=view)
+    shown = _shown(node, answer, sent.report_config, facts, view=view)
     if isinstance(shown, Miss):
         return shown
     report = _report(shown, sent.report_config, facts)

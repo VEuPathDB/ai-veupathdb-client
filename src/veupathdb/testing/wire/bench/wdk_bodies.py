@@ -93,6 +93,9 @@ class ReportConfig(_Wdk):
     sorting: list[JSONValue] = Field(default_factory=list)
     pagination: Pagination | None = None
 
+    def counts_only(self) -> bool:
+        return self.pagination is not None and self.pagination.num_records == 0
+
 
 class ViewFilter(_Wdk):
     name: str

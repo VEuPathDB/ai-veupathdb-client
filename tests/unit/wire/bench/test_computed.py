@@ -472,12 +472,23 @@ def test_the_view_keeps_each_genes_longest_transcript_in_the_answers_order(
     assert _ids(served) == ["PF3D7_0200100.1", "PF3D7_0100100.2", "PF3D7_0300100.1"]
 
 
-def test_the_representative_view_without_lengths_is_a_miss(
+def test_a_counts_only_view_needs_no_lengths(snapshot: Snapshot, trees: Trees) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=False)
+
+    served = _served(computed.answer(_stepped(7, _representative(0)), CASE, snapshot))
+
+    assert served == {
+        "records": [],
+        "meta": _meta((5, 3, 3, 3, 0), ["primary_key"], {"offset": 0, "numRecords": 0}),
+    }
+
+
+def test_a_view_page_without_lengths_is_a_miss(
     snapshot: Snapshot, trees: Trees
 ) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 
-    missed = computed.answer(_stepped(7, _representative(0)), CASE, snapshot)
+    missed = computed.answer(_stepped(7, _representative(1)), CASE, snapshot)
 
     assert type(missed) is Miss
     assert missed.reason.startswith(f"attribute {LENGTH} of ")
