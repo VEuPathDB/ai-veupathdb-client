@@ -327,7 +327,7 @@ def _recorded_strategy(snapshot: Snapshot, case: CaseState) -> tuple[int, list[i
     return strategy, [root, inner, one, two, chip]
 
 
-def test_a_created_leaf_step_reads_back_in_the_recorded_fieldfield_shape(
+def test_a_created_leaf_step_reads_back_in_the_recorded_field_shape(
     snapshot: Snapshot,
 ) -> None:
     case = CaseState("a")
@@ -441,7 +441,7 @@ def test_an_unsent_custom_name_reads_as_the_search_name_as_recorded(
     assert read["baseCustomName"] == GO
 
 
-def test_a_created_strategy_reads_back_in_the_recorded_fieldfield_shape(
+def test_a_created_strategy_reads_back_in_the_recorded_field_shape(
     snapshot: Snapshot,
 ) -> None:
     case = CaseState("a")
@@ -537,7 +537,7 @@ def test_the_case_tree_is_the_evaluator_node_of_the_root(snapshot: Snapshot) -> 
     assert case.node(chip) == node.right
 
 
-def test_the_list_holds_each_strategy_in_the_recorded_itemfield_shape(
+def test_the_list_holds_each_strategy_in_the_recorded_item_field_shape(
     snapshot: Snapshot,
 ) -> None:
     case = CaseState("a")

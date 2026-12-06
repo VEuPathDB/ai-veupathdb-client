@@ -175,6 +175,7 @@ class AnswerAddon:
         self.key = SigningKey.generate()
         self._cases: dict[str, _Case] = {}
         self._caseless: list[BenchMiss] = []
+        self._tokenless: Counter[FamilyName] = Counter()
 
     def request(self, flow: http.HTTPFlow) -> None:
         try:
@@ -229,6 +230,7 @@ class AnswerAddon:
                     {
                         "mode": self.mode,
                         "snapshot": self.snapshot.manifest.sha,
+                        "tokenless": dict(sorted(self._tokenless.items())),
                         "caseless": [
                             miss.model_dump(mode="json") for miss in self._caseless
                         ],
@@ -349,6 +351,7 @@ class AnswerAddon:
         answered = FAMILIES["keyed"](request, CaseState(""), self.snapshot)
         if isinstance(answered, Miss):
             return self._caseless_miss(request, None, family, answered.reason)
+        self._tokenless["keyed"] += 1
         return _answered(answered, self.slow_count_seconds)
 
     def _in_case(self, request: AnswerRequest, case: _Case) -> Responded:

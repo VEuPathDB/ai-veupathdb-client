@@ -272,6 +272,7 @@ def test_a_request_without_a_token_reads_only_keyed_answers(
     assert health == {
         "mode": "answer",
         "snapshot": addon.snapshot.manifest.sha,
+        "tokenless": {"keyed": 1},
         "caseless": [
             {
                 "case": None,
