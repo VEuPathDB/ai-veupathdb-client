@@ -5,6 +5,8 @@ import asyncio
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -29,6 +31,7 @@ from veupathdb.testing.wire.bench.fill_plan import (
     recorded_leaves,
 )
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.pilot_check import pilot_check
 from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.bench.search_catalog import read_catalog
@@ -69,6 +72,10 @@ def _parser() -> argparse.ArgumentParser:
     reproducing = commands.add_parser("bench-reproduce")
     reproducing.add_argument("--wire", type=Path, required=True)
     reproducing.add_argument("--site", required=True)
+    checking = commands.add_parser("bench-pilot-check")
+    checking.add_argument("--wire", type=Path, required=True)
+    checking.add_argument("--site", required=True)
+    checking.add_argument("--facts", type=Path, default=None)
     planning = commands.add_parser("bench-plan")
     planned = planning.add_mutually_exclusive_group(required=True)
     planned.add_argument("--out", type=Path)
@@ -99,16 +106,37 @@ def _plan(args: argparse.Namespace) -> None:
     sys.stdout.write(f"{dry_run(store).line()}\n")
 
 
-def _reproduce(wire: Path, site: str) -> int:
-    store = WireStore(wire)
+@contextmanager
+def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore]:
     with tempfile.TemporaryDirectory() as scratch:
-        out = Path(scratch) / "facts.sqlite"
+        out = kept or Path(scratch) / "facts.sqlite"
         facts_from_wire(store, site, out)
         with FactStore.open(out) as facts:
-            verdicts = reproduce(store, site, facts)
+            yield facts
+
+
+def _reproduce(wire: Path, site: str) -> int:
+    store = WireStore(wire)
+    with _facts(store, site, None) as facts:
+        verdicts = reproduce(store, site, facts)
     for line in summary(verdicts):
         sys.stdout.write(f"{line}\n")
     return 1 if any(verdict.outcome == "differs" for verdict in verdicts) else 0
+
+
+def _pilot_check(wire: Path, site: str, kept: Path | None) -> int:
+    store = WireStore(wire)
+    with _facts(store, site, kept) as facts:
+        report = pilot_check(store, site, facts)
+    for line in report.lines():
+        sys.stdout.write(f"{line}\n")
+    return 1 if report.problems() else 0
+
+
+def _checked(args: argparse.Namespace) -> int:
+    if args.command == "bench-pilot-check":
+        return _pilot_check(args.wire, args.site, args.facts)
+    return _reproduce(args.wire, args.site)
 
 
 async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
@@ -213,8 +241,8 @@ def main(argv: list[str] | None = None) -> None:
                 raise SystemExit(code)
         case "bench-plan":
             _plan(args)
-        case "bench-reproduce":
-            code = _reproduce(args.wire, args.site)
+        case "bench-reproduce" | "bench-pilot-check":
+            code = _checked(args)
             if code:
                 raise SystemExit(code)
         case _:

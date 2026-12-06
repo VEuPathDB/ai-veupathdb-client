@@ -15,6 +15,8 @@ from veupathdb.testing.wire.bench.tree import (
     column_value,
 )
 
+UNORDERED = Missing(what="record order of the answer")
+
 
 class Answer(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -60,7 +62,7 @@ def _source_genes(bits: FrozenBitMap, facts: FactStore) -> dict[str, str] | Miss
     return genes
 
 
-def _unread(read: OrthologRead, facts: FactStore) -> Missing:
+def unread_pair(read: OrthologRead, facts: FactStore) -> Missing:
     state = "cut" if facts.cut(read) else "missing"
     return Missing(what=f"ortholog read {state}: {read.name()}")
 
@@ -77,7 +79,7 @@ def _image(
             read = OrthologRead(source=source, target=target, syntenic=node.syntenic)
             targets = facts.relation(read, gene)
             if targets is None:
-                return _unread(read, facts)
+                return unread_pair(read, facts)
             image.extend(targets)
     return FrozenBitMap(image)
 
@@ -174,5 +176,5 @@ def page(
     if num_records == 0:
         return []
     if answer.order is None:
-        return Missing(what="record order of the answer")
+        return UNORDERED
     return answer.order[offset : offset + num_records]

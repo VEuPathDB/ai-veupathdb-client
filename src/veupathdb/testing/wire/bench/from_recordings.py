@@ -30,6 +30,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     UNIVERSE_COLUMNS,
     BooleanParameters,
     OrthologParameters,
+    Pagination,
     PairRow,
     ReportAnswer,
     ReportRequest,
@@ -55,6 +56,9 @@ _TAXON = "GenesByTaxon"
 _TRANSCRIPT = "transcript"
 _SUCCESS = range(200, 300)
 _STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
+_SEARCH_REPORT = Shape(
+    method="POST", template="/record-types/{rt}/searches/{s}/reports/standard"
+)
 _STEP_TABULAR = Shape(
     method="POST", template="/users/{u}/steps/{id}/reports/attributesTabular"
 )
@@ -97,6 +101,12 @@ class StepReport(BaseModel, frozen=True):
     kind: StepKind | None
     tree: Node | Missing
     answer: ReportAnswer | Missing
+    request: ReportRequest
+
+    def paged(self) -> Pagination | None:
+        if isinstance(self.answer, Missing) or self.answer.meta.whole():
+            return None
+        return self.request.page()
 
 
 def _sha(exchange: Exchange) -> str:
@@ -420,9 +430,7 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
             request = ReportRequest.model_validate_json(body)
             call = steps.call(int(seen.slots["{id}"]))
             _read(facts, call, request, answer, seen.exchange)
-        case Shape(
-            method="POST", template="/record-types/{rt}/searches/{s}/reports/standard"
-        ):
+        case shape if shape == _SEARCH_REPORT:
             answer = ReportAnswer.model_validate_json(_response(store, seen.exchange))
             searched = SearchReportRequest.model_validate_json(body)
             call = _Call(
@@ -499,6 +507,30 @@ def recorded_reports(
                 kind=kind,
                 tree=tree,
                 answer=_answer(store, one.exchange),
+                request=ReportRequest.model_validate_json(one.exchange.request_bytes()),
+            )
+        )
+    return reports
+
+
+def searched_reports(
+    store: WireStore, cassette: Cassette, site_host: str
+) -> list[StepReport]:
+    reports: list[StepReport] = []
+    for one in _all_seen(cassette, site_host):
+        if one.shape != _SEARCH_REPORT:
+            continue
+        request = SearchReportRequest.model_validate_json(one.exchange.request_bytes())
+        node = threshold_node(one.slots["{s}"], request.search_config.parameters)
+        if node is None:
+            continue
+        reports.append(
+            StepReport(
+                seq=one.exchange.seq,
+                kind="leaf",
+                tree=node,
+                answer=_answer(store, one.exchange),
+                request=request,
             )
         )
     return reports

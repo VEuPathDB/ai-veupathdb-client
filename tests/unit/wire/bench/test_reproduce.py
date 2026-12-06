@@ -5,6 +5,7 @@ from tests.unit.wire.bench._wire import (
     GO,
     GO_VALUES,
     PLASMO,
+    SERVICE,
     SIGNALP,
     SIGNALP_VALUES,
     TM,
@@ -159,6 +160,7 @@ def test_a_wrong_recorded_count_differs(tmp_path: Path, store: WireStore) -> Non
             "differs",
             "recorded transcripts 4, genes 3; evaluated transcripts 3, genes 3",
         ),
+        _verdict(8, "page", "outside", "record order of the answer"),
     ]
 
 
@@ -180,7 +182,7 @@ def test_a_whole_read_with_other_ids_differs(tmp_path: Path, store: WireStore) -
     ]
 
 
-def test_a_partial_read_of_a_combine_gets_a_count_verdict_only(
+def test_a_partial_read_of_a_combine_gets_a_count_and_a_page_verdict(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = _intersect(store)
@@ -191,6 +193,7 @@ def test_a_partial_read_of_a_combine_gets_a_count_verdict_only(
         _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
         _verdict(7, "leaf_count", "equal", "transcripts 5, genes 5"),
         _verdict(8, "step_count", "equal", "transcripts 3, genes 3"),
+        _verdict(8, "page", "outside", "record order of the answer"),
     ]
 
 
@@ -394,3 +397,63 @@ def test_a_threshold_leaf_reproduces_from_stored_columns(
             _verdict(2, "leaf_count", "equal", "transcripts 1, genes 1"),
             _verdict(2, "step_ids", "equal", "1 transcripts"),
         ]
+
+
+def _paged_leaf(store: WireStore, page: list[tuple[str, str]], config: object) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    _read(wire, 1, LEFT, 5, 4)
+    _read(wire, 1, page, 5, 4, config)
+    wire.cassette()
+
+
+PAGE = {"attributes": ["primary_key"], "pagination": {"offset": 1, "numRecords": 2}}
+
+
+def test_a_page_of_a_leaf_is_its_order_sliced(tmp_path: Path, store: WireStore) -> None:
+    _paged_leaf(store, LEFT[1:3], PAGE)
+
+    assert _verdicts(tmp_path, store)[1:] == [
+        _verdict(3, "leaf_count", "equal", "transcripts 5, genes 4"),
+        _verdict(3, "page", "equal", "page of 2 at offset 1"),
+    ]
+
+
+def test_a_page_in_another_order_differs(tmp_path: Path, store: WireStore) -> None:
+    _paged_leaf(store, [LEFT[2], LEFT[1]], PAGE)
+
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        3,
+        "page",
+        "differs",
+        "recorded page of 2 at offset 1 differs from the evaluated page of 2",
+    )
+
+
+def test_a_sorted_page_is_outside(tmp_path: Path, store: WireStore) -> None:
+    sorted_page = {**PAGE, "sorting": [{"attributeName": "gene", "direction": "ASC"}]}
+    _paged_leaf(store, LEFT[1:3], sorted_page)
+
+    assert _verdicts(tmp_path, store)[-1] == _verdict(
+        3, "page", "outside", "a page read under its own sorting"
+    )
+
+
+def test_a_threshold_search_report_is_judged_in_ids_and_counts(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.add(
+        "POST",
+        f"{SERVICE}/record-types/transcript/searches/{TM}/reports/standard",
+        {"searchConfig": {"parameters": TM_VALUES}, "reportConfig": WHOLE},
+        report([("PF3D7_0000001", "PF3D7_0000001.1")], 1, 1),
+    )
+    wire.cassette()
+
+    missing = "record universe of Plasmodium falciparum 3D7"
+    assert _verdicts(tmp_path, store) == [
+        _verdict(0, "leaf_count", "outside", missing),
+        _verdict(0, "step_ids", "outside", missing),
+    ]

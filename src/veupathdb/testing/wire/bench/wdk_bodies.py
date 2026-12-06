@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     Json,
+    NonNegativeInt,
     TypeAdapter,
     model_validator,
 )
@@ -75,12 +76,39 @@ class StepCreate(_Wdk):
     search_config: SentConfig
 
 
+class Pagination(_Wdk):
+    offset: NonNegativeInt
+    num_records: NonNegativeInt
+
+
 class ReportConfig(_Wdk):
     sorting: list[JSONValue] = Field(default_factory=list)
+    pagination: Pagination | None = None
+
+
+class ViewFilter(_Wdk):
+    name: str
+    disabled: bool = False
+
+
+_REPRESENTATIVE = "representativeTranscriptOnly"
 
 
 class ReportRequest(_Wdk):
     report_config: ReportConfig
+    view_filters: list[ViewFilter] = Field(default_factory=list)
+
+    def page(self) -> Pagination | None:
+        pagination = self.report_config.pagination
+        if pagination is None or pagination.num_records == 0:
+            return None
+        return pagination
+
+    def representative_only(self) -> bool:
+        return any(
+            view.name == _REPRESENTATIVE and not view.disabled
+            for view in self.view_filters
+        )
 
 
 class SearchReportRequest(ReportRequest):

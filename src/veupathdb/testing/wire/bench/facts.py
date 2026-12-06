@@ -431,6 +431,12 @@ class FactStore:
             [(organism,) for organism in organisms],
         )
 
+    def universes(self) -> list[str]:
+        rows = self._db.execute(
+            "SELECT organism FROM universes ORDER BY organism"
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
     def universe_read(self, organism: str) -> bool:
         row = self._db.execute(
             "SELECT 1 FROM universes WHERE organism = ?", (organism,)

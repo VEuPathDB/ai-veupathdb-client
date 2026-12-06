@@ -2,25 +2,27 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterator
 from typing import Literal
 
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.evaluate import Answer, evaluate
+from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
 from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.from_recordings import (
     StepKind,
     StepReport,
     recorded_reports,
     search_definitions,
+    searched_reports,
 )
 from veupathdb.testing.wire.bench.records import Counts
 from veupathdb.testing.wire.bench.tree import LeafNode, Node, ThresholdNode
 from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
 from veupathdb.testing.wire.store import WireStore
 
-Kind = Literal["leaf_count", "step_count", "step_ids", "orthologs"]
+Kind = Literal["leaf_count", "step_count", "step_ids", "orthologs", "page"]
 Outcome = Literal["equal", "differs", "outside"]
 
 _KEY = re.compile(r"\b[0-9a-f]{64}\b")
@@ -48,8 +50,16 @@ class _Judged(BaseModel, frozen=True):
     detail: str
 
 
+class EvaluatedReport(BaseModel, frozen=True):
+    cassette: str
+    report: StepReport
+    evaluated: tuple[ReportAnswer, Answer] | Missing
+
+
 def _kinds(report: StepReport) -> list[Kind]:
     count = _COUNT_KIND[report.kind]
+    if report.paged() is not None:
+        return [count, "page"]
     if (
         (count == "leaf_count" and not isinstance(report.tree, ThresholdNode))
         or isinstance(report.answer, Missing)
@@ -73,22 +83,22 @@ def _counts(recorded: ReportAnswer, answer: Answer) -> _Judged:
     return _Judged(outcome="differs", detail=detail)
 
 
-def _recorded_bits(recorded: ReportAnswer, facts: FactStore) -> FrozenBitMap:
-    bits: list[int] = []
+def recorded_ids(recorded: ReportAnswer, facts: FactStore) -> list[int]:
+    ids: list[int] = []
     for record in recorded.records:
         i = facts.index.index_of(record.id.transcript)
         if i is None:
             message = f"recorded transcript {record.id.transcript} is not indexed"
             raise ValueError(message)
-        bits.append(i)
-    return FrozenBitMap(bits)
+        ids.append(i)
+    return ids
 
 
 def _ids(recorded: ReportAnswer, answer: Answer, facts: FactStore) -> _Judged:
     if answer.bits is None:
         message = "a step answer holds no record ids"
         raise ValueError(message)
-    held = _recorded_bits(recorded, facts)
+    held = FrozenBitMap(recorded_ids(recorded, facts))
     if held == answer.bits:
         return _Judged(outcome="equal", detail=f"{len(held)} transcripts")
     detail = (
@@ -98,12 +108,49 @@ def _ids(recorded: ReportAnswer, answer: Answer, facts: FactStore) -> _Judged:
     return _Judged(outcome="differs", detail=detail)
 
 
-def _judged(
-    kind: Kind, recorded: ReportAnswer, answer: Answer, facts: FactStore
+def _page(
+    report: StepReport, recorded: ReportAnswer, answer: Answer, facts: FactStore
 ) -> _Judged:
-    if kind == "step_ids":
-        return _ids(recorded, answer, facts)
-    return _counts(recorded, answer)
+    paged = report.paged()
+    if paged is None:
+        message = f"report {report.seq} reads no page"
+        raise ValueError(message)
+    if report.request.report_config.sorting:
+        return _Judged(outcome="outside", detail="a page read under its own sorting")
+    held = page(
+        answer,
+        paged.offset,
+        paged.num_records,
+        representative_only=report.request.representative_only(),
+    )
+    if isinstance(held, Missing):
+        return _Judged(outcome="outside", detail=held.what)
+    read = recorded_ids(recorded, facts)
+    if held == read:
+        return _Judged(
+            outcome="equal", detail=f"page of {len(read)} at offset {paged.offset}"
+        )
+    detail = (
+        f"recorded page of {len(read)} at offset {paged.offset}"
+        f" differs from the evaluated page of {len(held)}"
+    )
+    return _Judged(outcome="differs", detail=detail)
+
+
+def _judged(
+    kind: Kind,
+    report: StepReport,
+    evaluated: tuple[ReportAnswer, Answer],
+    facts: FactStore,
+) -> _Judged:
+    recorded, answer = evaluated
+    match kind:
+        case "step_ids":
+            return _ids(recorded, answer, facts)
+        case "page":
+            return _page(report, recorded, answer, facts)
+        case _:
+            return _counts(recorded, answer)
 
 
 def _evaluated(
@@ -128,18 +175,18 @@ def _answer(tree: Node, facts: FactStore) -> Answer | Missing:
             return answer
 
 
-def _verdicts(cassette: str, report: StepReport, facts: FactStore) -> list[Verdict]:
-    evaluated = _evaluated(report, facts)
+def _verdicts(one: EvaluatedReport, facts: FactStore) -> list[Verdict]:
+    evaluated = one.evaluated
     verdicts: list[Verdict] = []
-    for kind in _kinds(report):
+    for kind in _kinds(one.report):
         if isinstance(evaluated, Missing):
             judged = _Judged(outcome="outside", detail=evaluated.what)
         else:
-            judged = _judged(kind, *evaluated, facts)
+            judged = _judged(kind, one.report, evaluated, facts)
         verdicts.append(
             Verdict(
-                cassette=cassette,
-                seq=report.seq,
+                cassette=one.cassette,
+                seq=one.report.seq,
                 kind=kind,
                 outcome=judged.outcome,
                 detail=judged.detail,
@@ -148,13 +195,29 @@ def _verdicts(cassette: str, report: StepReport, facts: FactStore) -> list[Verdi
     return verdicts
 
 
-def reproduce(store: WireStore, site_host: str, facts: FactStore) -> list[Verdict]:
+def evaluated_reports(
+    store: WireStore, site_host: str, facts: FactStore
+) -> Iterator[EvaluatedReport]:
     definitions = search_definitions(store, site_host)
-    verdicts: list[Verdict] = []
     for cassette in store.cassettes():
-        for report in recorded_reports(store, cassette, site_host, definitions):
-            verdicts.extend(_verdicts(cassette.header.cassette, report, facts))
-    return verdicts
+        reports = [
+            *recorded_reports(store, cassette, site_host, definitions),
+            *searched_reports(store, cassette, site_host),
+        ]
+        for report in sorted(reports, key=lambda report: report.seq):
+            yield EvaluatedReport(
+                cassette=cassette.header.cassette,
+                report=report,
+                evaluated=_evaluated(report, facts),
+            )
+
+
+def reproduce(store: WireStore, site_host: str, facts: FactStore) -> list[Verdict]:
+    return [
+        verdict
+        for one in evaluated_reports(store, site_host, facts)
+        for verdict in _verdicts(one, facts)
+    ]
 
 
 def _reason(detail: str) -> str:
