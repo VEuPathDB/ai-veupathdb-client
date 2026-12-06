@@ -46,7 +46,9 @@ UNIVERSE_ATTRIBUTES = (
     "tm_count",
     "exon_count",
     "gene_exon_count",
+    "transcript_length",
 )
+ALIAS_TABLE = "Alias"
 PAIR_ATTRIBUTES = ("gene_source_id", "source_id", "project_id", "orthologs")
 
 _TM = "GenesByTransmembraneDomains"
@@ -429,9 +431,15 @@ def plan_universes(store: WireStore, inputs: PlanInputs) -> None:
         "includeHeader": True,
         "attachmentType": "text",
     }
+    aliases: JSONObject = {
+        "tables": [ALIAS_TABLE],
+        "includeHeader": True,
+        "attachmentType": "text",
+    }
     for at, organism in enumerate(inputs.organisms):
         template = _Template(store, inputs)
         template.report(_taxon(organism), "attributesTabular", config)
+        template.report(_taxon(organism), "tableTabular", aliases)
         template.write(f"bench/universe/{at}-{_slug(organism)}")
 
 

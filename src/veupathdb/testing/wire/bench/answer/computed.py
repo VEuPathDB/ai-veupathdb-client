@@ -30,7 +30,6 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     ReportConfig,
     ReportRequest,
     SearchReportRequest,
-    search_node,
 )
 
 _SEARCH_REPORT = Shape(
@@ -271,16 +270,20 @@ def _unread(error: ValidationError) -> Miss:
     return Miss(reason=f"an unread report request: {first['loc']} {first['msg']}")
 
 
-def _searched(request: AnswerRequest, snapshot: Snapshot) -> Answered | Miss:
+def _searched(
+    request: AnswerRequest, case: CaseState, snapshot: Snapshot
+) -> Answered | Miss:
     slots = request.slots()
     record_type, search = slots["{rt}"], slots["{s}"]
     if record_type != _TRANSCRIPT:
         return Miss(reason=f"record type {record_type}")
     try:
         sent = SearchReportRequest.model_validate_json(request.body)
-        node = search_node(record_type, search, sent.search_config.parameters)
+        node = case.search_node(record_type, search, sent.search_config.parameters)
     except ValidationError as error:
         return _unread(error)
+    if isinstance(node, Miss):
+        return node
     return _served(node, sent, snapshot.facts)
 
 
@@ -306,7 +309,7 @@ def answer(
 ) -> Answered | Miss:
     shape = request.shape()
     if shape == _SEARCH_REPORT:
-        return _searched(request, snapshot)
+        return _searched(request, case, snapshot)
     if shape == _STEP_REPORT:
         return _stepped(request, case, snapshot)
     return Miss(

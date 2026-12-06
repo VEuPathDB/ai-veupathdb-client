@@ -21,7 +21,7 @@ from veupathdb.testing.wire.bench.answer.model import (
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
-from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode
+from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode
 
 RECORDED: JSONObject = json.loads(
     (Path(__file__).parent / "state_recorded.json").read_text()
@@ -32,6 +32,7 @@ RIGHT = "bq_right_op_TranscriptRecordClasses_TranscriptRecordClass"
 GO = "GenesByGoTerm"
 CHIP = "GenesByChIPchippfal3D7_chipChipExper_Till_Voss_RSRC"
 GENE_SEARCH = "GenesByGeneIds"
+LOCUS_TAG = "GeneByLocusTag"
 GO_BASE = {
     "organism": '["Plasmodium falciparum 3D7"]',
     "go_term": "N/A",
@@ -153,11 +154,15 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
     _counted(wire, "transcript", GO, GO_TWO)
     _counted(wire, "transcript", CHIP, CHIP_VALUES)
     _counted(wire, "gene", GENE_SEARCH, GENE_VALUES)
+    wire.add(
+        "GET",
+        f"{SERVICE}/record-types/transcript/searches/{LOCUS_TAG}",
+        response={"searchData": {"urlSegment": LOCUS_TAG}},
+    )
     _recorded_state(wire)
     wire.cassette()
     write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
     with Snapshot(tmp_path / "snap") as opened:
-        opened.facts.put_alias("PF3D7_0102600", "PF3D7_0102600")
         yield opened
 
 
@@ -592,50 +597,54 @@ def test_a_step_inside_a_strategy_cannot_be_deleted_without_a_recorded_409(
     )
 
 
-def test_a_dataset_maps_its_ids_through_aliases(snapshot: Snapshot) -> None:
-    case = CaseState("a")
-
-    made = _json(
-        _send(
-            snapshot,
-            case,
-            "POST",
-            f"{USER}/datasets",
-            {"sourceType": "idList", "sourceContent": {"ids": ["PF3D7_0102600"]}},
-        )
-    )
-    unknown = _send(
-        snapshot,
-        case,
-        "POST",
-        f"{USER}/datasets",
-        {"sourceType": "idList", "sourceContent": {"ids": ["PF3D7_9999999"]}},
-    )
-
-    assert made == {"id": DATASET_ID_BASE}
-    assert case.datasets == {DATASET_ID_BASE: ["PF3D7_0102600"]}
-    assert "PF3D7_9999999" in _missed(unknown)
+def _dataset(snapshot: Snapshot, case: CaseState, ids: list[str]) -> Answered | Miss:
+    body = {"sourceType": "idList", "sourceContent": {"ids": ids}}
+    return _send(snapshot, case, "POST", f"{USER}/datasets", body)
 
 
-def test_a_step_create_wdk_refused_replays_the_recorded_refusal(
+def test_a_dataset_keeps_its_ids_verbatim_and_reuses_one_content(
     snapshot: Snapshot,
 ) -> None:
     case = CaseState("a")
-    sent = {"searchName": GO, "searchConfig": {"parameters": GO_REFUSED}}
-    named = {**sent, "customName": "Target"}
-    other = {
-        "searchName": GO,
-        "searchConfig": {"parameters": {**GO_REFUSED, "go_term_slim": "Yes"}},
+
+    first = _json(_dataset(snapshot, case, ["PF3D7_0102600", "unknown "]))
+    other = _json(_dataset(snapshot, case, ["PF3D7_0102600"]))
+    again = _json(_dataset(snapshot, case, ["PF3D7_0102600 unknown "]))
+    empty = _dataset(snapshot, case, [])
+
+    assert (first, other, again) == (
+        {"id": DATASET_ID_BASE},
+        {"id": DATASET_ID_BASE + 1},
+        {"id": DATASET_ID_BASE},
+    )
+    assert case.datasets == {
+        DATASET_ID_BASE: ["PF3D7_0102600", "unknown "],
+        DATASET_ID_BASE + 1: ["PF3D7_0102600"],
     }
+    assert _missed(empty) == "an empty id list"
 
-    refused = _answered(_send(snapshot, case, "POST", STEPS, sent))
-    renamed = _answered(_send(snapshot, case, "POST", STEPS, named))
-    unjudged = _send(snapshot, case, "POST", STEPS, other)
 
-    assert (refused.status, refused.body) == (422, REFUSED)
-    assert (renamed.status, renamed.body) == (422, REFUSED)
-    assert "is not in the snapshot" in _missed(unjudged)
-    assert case.steps == {}
+def test_a_locus_tag_step_over_a_case_dataset_is_an_id_list(
+    snapshot: Snapshot,
+) -> None:
+    case = CaseState("a")
+    _dataset(snapshot, case, ["PF3D7_0102600", "PF3D7_0100100.1"])
+    values = {"ds_gene_ids": str(DATASET_ID_BASE)}
+
+    step = _step(snapshot, case, LOCUS_TAG, values)
+    unmade = _send(
+        snapshot,
+        case,
+        "POST",
+        STEPS,
+        {
+            "searchName": LOCUS_TAG,
+            "searchConfig": {"parameters": {"ds_gene_ids": "400000099"}},
+        },
+    )
+
+    assert case.node(step) == IdListNode(ids=("PF3D7_0102600", "PF3D7_0100100.1"))
+    assert _missed(unmade) == "dataset 400000099 is not in the case"
 
 
 def test_a_leaf_the_snapshot_cannot_answer_is_a_miss(snapshot: Snapshot) -> None:

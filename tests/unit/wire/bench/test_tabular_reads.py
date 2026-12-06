@@ -422,3 +422,114 @@ def test_a_pair_read_placing_a_transcript_outside_a_read_universe_is_refused(
         match=rf"universe of {PV} and ortholog read {PF} -> {PV} syntenic=no.*PVP01_0000003\.1",
     ):
         facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+ALIAS_HEADER = ["Gene ID", "Name/ID/Alias", "Type", "Source"]
+
+
+def _aliases(
+    wire: Recorder,
+    organisms: list[str],
+    rows: list[list[str]],
+    header: list[str] = ALIAS_HEADER,
+    tables: list[str] | None = None,
+) -> Exchange:
+    return wire.add_raw(
+        "POST",
+        f"{SERVICE}/record-types/transcript/searches/{TAXON}/reports/tableTabular",
+        {
+            "searchConfig": {"parameters": {"organism": _organisms(*organisms)}},
+            "reportConfig": {
+                "tables": ["Alias"] if tables is None else tables,
+                "includeHeader": True,
+                "attachmentType": "text",
+            },
+        },
+        _text(header, rows),
+    )
+
+
+def test_an_alias_read_stores_each_alias_and_marks_the_organism_read(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    read = _aliases(
+        wire,
+        [PF],
+        [
+            ["PF3D7_0000001", "PFA0001w", "previous ID", "PlasmoDB"],
+            ["PF3D7_0000002", "MSP1", "name", "PlasmoDB"],
+            ["PF3D7_0000001", "MSP1", "synonym", "PlasmoDB"],
+        ],
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.alias_genes("pfa0001W") == ["PF3D7_0000001"]
+        assert facts.alias_genes("MSP1") == ["PF3D7_0000001", "PF3D7_0000002"]
+        assert (facts.alias_read(PF), facts.alias_read(PV)) == (True, False)
+        assert facts.keyed(read.key()) == read.response
+
+
+def test_an_alias_read_of_another_header_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _aliases(wire, [PF], [["PF3D7_0000001", "x"]], header=["Gene ID", "Alias"])
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="alias table"):
+        _facts(tmp_path, store)
+
+
+def test_a_table_read_of_another_table_is_not_a_fact(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _aliases(wire, [PF], [], header=["Gene ID", "Product"], tables=["Products"])
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert not facts.alias_read(PF)
+
+
+def _taxon_definition(wire: Recorder, vocabulary: object) -> None:
+    wire.add(
+        "GET",
+        f"{SERVICE}/record-types/transcript/searches/{TAXON}",
+        response={
+            "searchData": {
+                "urlSegment": TAXON,
+                "parameters": [
+                    {
+                        "name": "organism",
+                        "type": "multi-pick-vocabulary",
+                        "vocabulary": vocabulary,
+                    }
+                ],
+            }
+        },
+    )
+    wire.exchanges[-1] = wire.exchanges[-1].model_copy(
+        update={"query": [("expandParams", "true")]}
+    )
+
+
+def _term(term: str, *children: object) -> object:
+    return {"data": {"term": term, "display": term}, "children": list(children)}
+
+
+def test_the_taxon_definition_names_the_site_organisms(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _taxon_definition(
+        wire,
+        _term(
+            "root", _term("Plasmodium", _term(PF), _term(PV)), _term("Hepatocystis sp.")
+        ),
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.site_organisms() == frozenset({PF, PV, "Hepatocystis sp."})

@@ -9,6 +9,7 @@ from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, Ortholo
 from veupathdb.testing.wire.bench.records import Counts
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
+    IdListNode,
     LeafNode,
     Node,
     Op,
@@ -138,6 +139,57 @@ def _threshold_bits(node: ThresholdNode, facts: FactStore) -> FrozenBitMap | Mis
     return FrozenBitMap(kept)
 
 
+class _Listed(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    reached: frozenset[int]
+    order: list[int] | None
+
+
+def _gene_transcripts(gene: str, facts: FactStore) -> list[int] | Missing:
+    held = facts.index.transcripts_of(gene)
+    organisms = {facts.organism(i) for i in held}
+    if not held or len(organisms) != 1:
+        return Missing(what=f"organism of gene {gene}")
+    (organism,) = organisms
+    if organism is None:
+        return Missing(what=f"organism of gene {gene}")
+    if not facts.universe_read(organism):
+        return Missing(what=f"record universe of {organism}")
+    return held
+
+
+def _element(element: str, facts: FactStore) -> list[int] | Missing:
+    genes = sorted(facts.index.genes_named(element) | set(facts.alias_genes(element)))
+    reached = facts.index.transcripts_named(element)
+    if not genes and not reached and not facts.every_alias_table_read():
+        return Missing(what=f"id {element} is neither a current id nor a read alias")
+    for gene in genes:
+        held = _gene_transcripts(gene, facts)
+        if isinstance(held, Missing):
+            return held
+        reached.extend(held)
+    return reached
+
+
+def _listed(node: IdListNode, facts: FactStore) -> _Listed | Missing:
+    seen: set[int] = set()
+    order: list[int] | None = []
+    for element in node.ids:
+        reached = _element(element, facts)
+        if isinstance(reached, Missing):
+            return reached
+        new = sorted(
+            set(reached) - seen, key=lambda i: facts.index.record(i).transcript
+        )
+        seen.update(new)
+        if len(facts.index.genes(FrozenBitMap(new))) > 1:
+            order = None
+        if order is not None:
+            order.extend(new)
+    return _Listed(reached=frozenset(seen), order=order)
+
+
 def _set(node: Node, facts: FactStore) -> FrozenBitMap | Missing:
     match node:
         case LeafNode():
@@ -148,6 +200,11 @@ def _set(node: Node, facts: FactStore) -> FrozenBitMap | Missing:
             return _ortholog_bits(node, facts)
         case ThresholdNode():
             return _threshold_bits(node, facts)
+        case IdListNode():
+            listed = _listed(node, facts)
+            if isinstance(listed, Missing):
+                return listed
+            return FrozenBitMap(listed.reached)
 
 
 def computed(node: Node | Missing) -> bool:
@@ -162,6 +219,8 @@ def unordered(node: Node | Missing) -> Missing:
     match node:
         case LeafNode(key=key):
             return Missing(what=f"record order of leaf {key}")
+        case IdListNode():
+            return Missing(what="record order of an input that names two genes")
         case _:
             return Missing(what="record order of the answer")
 
@@ -177,6 +236,14 @@ def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
             if isinstance(leaf, Missing):
                 return leaf
             return Answer(bits=leaf.bits, counts=leaf.counts, order=leaf.order)
+        case IdListNode():
+            listed = _listed(node, facts)
+            if isinstance(listed, Missing):
+                return listed
+            reached = FrozenBitMap(listed.reached)
+            return Answer(
+                bits=reached, counts=facts.index.counts(reached), order=listed.order
+            )
         case CombineNode() | OrthologNode() | ThresholdNode():
             bits = _set(node, facts)
             if isinstance(bits, Missing):

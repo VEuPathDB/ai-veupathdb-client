@@ -99,8 +99,8 @@ def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
         assert not reopened.universe_read("Toxoplasma gondii ME49")
         assert reopened.keyed("exchange-1") == "ab" * 32
         assert reopened.keyed("exchange-2") is None
-        assert reopened.alias("PF3D7_OLD") == "G1"
-        assert reopened.alias("PF3D7_NONE") is None
+        assert reopened.alias_genes("PF3D7_OLD") == ["G1"]
+        assert reopened.alias_genes("PF3D7_NONE") == []
         assert reopened.leaf("leaf-2") is None
 
 
@@ -242,10 +242,10 @@ def test_committed_facts_outlive_a_failed_fill(tmp_path: Path) -> None:
         assert reopened.index.index_of("V0.1") == 0
         assert reopened.organism(0) == PV
         assert reopened.relation(PF_PV, "G1") == [0]
-        assert reopened.alias("PF3D7_OLD") == "G1"
+        assert reopened.alias_genes("PF3D7_OLD") == ["G1"]
         late = OrthologRead(source=PV, target=PV, syntenic=True)
         assert reopened.relation(late, "V0") is None
-        assert reopened.alias("PF3D7_LATE") is None
+        assert reopened.alias_genes("PF3D7_LATE") == []
 
 
 def test_a_relation_write_that_fails_midway_stores_none(tmp_path: Path) -> None:
@@ -461,3 +461,41 @@ def test_the_digest_does_not_depend_on_the_order_of_writes(tmp_path: Path) -> No
         sqlite3.connect(tmp_path / "two.sqlite") as second,
     ):
         assert list(first.iterdump()) != list(second.iterdump())
+
+
+def test_an_alias_is_matched_without_case_and_may_name_two_genes(
+    tmp_path: Path,
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        store.put_alias("Shared", "G2")
+        store.put_alias("SHARED", "G1")
+        store.put_alias("shared", "G1")
+
+        assert store.alias_genes("sHaReD") == ["G1", "G2"]
+        assert store.alias_genes("share") == []
+
+
+def test_every_alias_table_is_read_only_once_each_site_organism_is(
+    tmp_path: Path,
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        before = store.every_alias_table_read()
+        store.put_site_organisms([PF, PV])
+        store.put_alias_read(PF)
+        partly = store.every_alias_table_read()
+        store.put_alias_read(PV)
+
+        assert (before, partly, store.every_alias_table_read()) == (
+            False,
+            False,
+            True,
+        )
+        assert store.alias_read(PF)
+
+
+def test_two_site_organism_lists_that_disagree_are_refused(tmp_path: Path) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        store.put_site_organisms([PF, PV])
+        store.put_site_organisms([PV, PF])
+        with pytest.raises(ValueError, match="site organisms"):
+            store.put_site_organisms([PF])

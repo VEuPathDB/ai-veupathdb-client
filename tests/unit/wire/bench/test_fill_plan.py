@@ -44,6 +44,7 @@ from veupathdb.testing.wire.idmap import IdMap
 from veupathdb.testing.wire.models import Cassette, Exchange
 
 BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
+TAXON_REPORTS = f"{SERVICE}/record-types/transcript/searches/GenesByTaxon/reports"
 _OBJECT: TypeAdapter[JSONObject] = TypeAdapter(JSONObject)
 
 
@@ -113,7 +114,7 @@ def test_the_totals_match_the_budget_table(tmp_path: Path, seed: int) -> None:
     totals = dry_run(_plan(tmp_path, seed))
 
     assert totals.classes["setup"] == 5 + 1 + 5
-    assert totals.classes["universe"] == 4
+    assert totals.classes["universe"] == 8
     assert totals.classes["pairs"] == 160
     assert totals.classes["leaves"] == 50
     assert totals.classes["thresholds"] == 50
@@ -121,6 +122,59 @@ def test_the_totals_match_the_budget_table(tmp_path: Path, seed: int) -> None:
     assert 720 <= totals.total <= 920
     assert totals.sites == {PLASMO: totals.total}
     assert sum(totals.classes.values()) == totals.total
+
+
+def test_a_universe_reads_the_transcripts_and_then_the_alias_table(
+    tmp_path: Path,
+) -> None:
+    store = _plan(tmp_path)
+    universes = [
+        cassette
+        for cassette in plan_cassettes(store)
+        if cassette.header.cassette.startswith("bench/universe/")
+    ]
+
+    assert len(universes) == len(ORGANISMS)
+    for organism, cassette in zip(ORGANISMS, universes, strict=True):
+        sent = {"organism": json.dumps([organism])}
+        assert [
+            (e.method, e.path, _OBJECT.validate_json(e.body or "{}"))
+            for e in cassette.exchanges
+        ] == [
+            (
+                "POST",
+                f"{TAXON_REPORTS}/attributesTabular",
+                {
+                    "searchConfig": {"parameters": sent},
+                    "reportConfig": {
+                        "attributes": [
+                            "gene_source_id",
+                            "source_id",
+                            "project_id",
+                            "organism",
+                            "tm_count",
+                            "exon_count",
+                            "gene_exon_count",
+                            "transcript_length",
+                        ],
+                        "includeHeader": True,
+                        "attachmentType": "text",
+                    },
+                },
+            ),
+            (
+                "POST",
+                f"{TAXON_REPORTS}/tableTabular",
+                {
+                    "searchConfig": {"parameters": sent},
+                    "reportConfig": {
+                        "tables": ["Alias"],
+                        "includeHeader": True,
+                        "attachmentType": "text",
+                    },
+                },
+            ),
+        ]
 
 
 def test_the_setup_reads_the_ortholog_definition_first(tmp_path: Path) -> None:

@@ -23,7 +23,7 @@ from veupathdb.testing.wire.bench.facts import Leaf, UniverseRecord
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
-from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode, Node
+from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode, Node
 
 PF3D7 = "Plasmodium falciparum 3D7"
 SEARCHES = f"{SERVICE}/record-types/transcript/searches"
@@ -691,3 +691,77 @@ def test_a_size_carries_its_slowest_leafs_latency(
 
     assert type(sized) is Sized
     assert sized.latency_ms == 40.0
+
+
+def _locus_universe(snapshot: Snapshot) -> dict[str, int]:
+    return _universe(
+        snapshot,
+        [
+            ("PF3D7_0100100", "PF3D7_0100100.1", {LENGTH: "900"}),
+            ("PF3D7_0200100", "PF3D7_0200100.2", {LENGTH: "700"}),
+            ("PF3D7_0200100", "PF3D7_0200100.1", {LENGTH: "800"}),
+            ("PF3D7_0300100", "PF3D7_0300100.1", {LENGTH: "600"}),
+        ],
+    )
+
+
+def _locus_ids(served: Answered | Miss) -> tuple[list[str], JSONValue]:
+    assert type(served) is Answered
+    body: JSONValue = json.loads(served.body)
+    assert isinstance(body, dict)
+    records = body["records"]
+    assert isinstance(records, list)
+    return [_source_id(record) for record in records], body["meta"]
+
+
+def _source_id(record: JSONValue) -> str:
+    assert isinstance(record, dict)
+    parts = record["id"]
+    assert isinstance(parts, list)
+    named = [part for part in parts if isinstance(part, dict)]
+    return str(next(part["value"] for part in named if part["name"] == "source_id"))
+
+
+def test_a_locus_tag_report_pages_in_input_order(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    _locus_universe(snapshot)
+    trees.held[7] = IdListNode(
+        ids=("pf3d7_0300100", "PF3D7_0200100", "PF3D7_0100100.1")
+    )
+    body: JSONObject = {
+        "reportConfig": {
+            "attributes": ["primary_key"],
+            "pagination": {"offset": 1, "numRecords": 2},
+        }
+    }
+
+    ids, meta = _locus_ids(computed.answer(_stepped(7, body), trees, snapshot))
+
+    assert ids == ["PF3D7_0200100.1", "PF3D7_0200100.2"]
+    assert isinstance(meta, dict)
+    assert (meta["totalCount"], meta["displayTotalCount"]) == (4, 3)
+
+
+def test_a_locus_tag_search_report_reads_the_case_dataset(
+    snapshot: Snapshot,
+) -> None:
+    _locus_universe(snapshot)
+    case = CaseState("case-1")
+    dataset = case.dataset(["PF3D7_0100100"])
+    body = {
+        "searchConfig": {"parameters": {"ds_gene_ids": str(dataset)}},
+        "reportConfig": {"attributes": ["primary_key"]},
+    }
+    unmade = {
+        "searchConfig": {"parameters": {"ds_gene_ids": "1"}},
+        "reportConfig": {"attributes": ["primary_key"]},
+    }
+
+    ids, _ = _locus_ids(
+        computed.answer(_searched("GeneByLocusTag", body), case, snapshot)
+    )
+    missed = computed.answer(_searched("GeneByLocusTag", unmade), case, snapshot)
+
+    assert ids == ["PF3D7_0100100.1"]
+    assert missed == Miss(reason="dataset 1 is not in the case")

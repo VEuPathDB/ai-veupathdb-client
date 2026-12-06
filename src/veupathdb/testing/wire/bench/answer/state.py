@@ -42,7 +42,6 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     BooleanParameters,
     OrthologParameters,
     SentConfig,
-    search_node,
 )
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import Exchange
@@ -184,17 +183,19 @@ def _orthologs(parameters: dict[str, str]) -> StepForm | Miss:
 
 
 def _leaf(
-    search: str, record_type: str, parameters: dict[str, str], snapshot: Snapshot
+    search: str, record_type: str, parameters: dict[str, str], call: _Call
 ) -> StepForm | Miss:
-    match search_node(record_type, search, parameters):
-        case LeafNode(key=key) if snapshot.facts.leaf(key) is None:
+    match call.case.search_node(record_type, search, parameters):
+        case Miss() as missed:
+            return missed
+        case LeafNode(key=key) if call.snapshot.facts.leaf(key) is None:
             return Miss(reason=f"leaf {search} {key} is not in the snapshot")
         case node:
             return LeafStep(node=node)
 
 
 def _judged(
-    search: str, record_type: str, parameters: dict[str, str], snapshot: Snapshot
+    search: str, record_type: str, parameters: dict[str, str], call: _Call
 ) -> StepForm | Miss:
     if search == _TRANSCRIPT_BOOLEAN:
         return _combine(parameters)
@@ -202,14 +203,14 @@ def _judged(
         return Miss(reason=f"boolean search {search}")
     if search == _ORTHOLOGS:
         return _orthologs(parameters)
-    return _leaf(search, record_type, parameters, snapshot)
+    return _leaf(search, record_type, parameters, call)
 
 
 def _form(
-    search: str, record_type: str, parameters: dict[str, str], snapshot: Snapshot
+    search: str, record_type: str, parameters: dict[str, str], call: _Call
 ) -> StepForm | Miss:
     try:
-        return _judged(search, record_type, parameters, snapshot)
+        return _judged(search, record_type, parameters, call)
     except ValidationError as error:
         return Miss(reason=f"parameters of {search}: {error.errors()[0]['msg']}")
 
@@ -229,7 +230,7 @@ def _create_step(call: _Call) -> Answered | Miss:
     record_type = _record_type(sent.search_name, call.snapshot)
     if isinstance(record_type, Miss):
         return record_type
-    form = _form(sent.search_name, record_type, parameters, call.snapshot)
+    form = _form(sent.search_name, record_type, parameters, call)
     if isinstance(form, Miss):
         return form
     minted = call.case.step_ids.next()
@@ -270,7 +271,7 @@ def _edit_step(call: _Call) -> Answered | Miss:
         return sent
     if step.form.kind != "leaf":
         return Miss(reason=f"a search-config edit of a {step.form.kind} step")
-    form = _form(step.search, step.record_type, sent.parameters, call.snapshot)
+    form = _form(step.search, step.record_type, sent.parameters, call)
     if isinstance(form, Miss):
         return form
     call.case.steps[step.id] = step.model_copy(
@@ -461,15 +462,10 @@ def _create_dataset(call: _Call) -> Answered | Miss:
     sent = _parsed(_DatasetCreate, call)
     if isinstance(sent, Miss):
         return sent
-    genes: list[str] = []
-    for given in sent.source_content.ids:
-        gene = call.snapshot.facts.alias(given)
-        if gene is None:
-            return Miss(reason=f"alias {given} is not in the snapshot")
-        genes.append(gene)
-    minted = call.case.dataset_ids.next()
-    call.case.datasets[minted] = genes
-    return call.created(_DATASETS, minted)
+    ids = sent.source_content.ids
+    if not ids:
+        return Miss(reason="an empty id list")
+    return call.created(_DATASETS, call.case.dataset(ids))
 
 
 _HANDLERS: Mapping[tuple[str, str], Callable[[_Call], Answered | Miss]] = (

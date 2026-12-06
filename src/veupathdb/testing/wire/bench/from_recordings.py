@@ -25,6 +25,7 @@ from veupathdb.testing.wire.bench.tree import (
     column_value,
 )
 from veupathdb.testing.wire.bench.wdk_bodies import (
+    ALIAS_TABLE,
     PAIR_COLUMNS,
     UNIVERSE_COLUMNS,
     BooleanParameters,
@@ -37,13 +38,16 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     ReportRequest,
     SearchDefinition,
     SearchReportRequest,
+    SearchTableRequest,
     SearchTabularRequest,
     SentConfig,
     StepCreate,
     StepTreeWrite,
     TabularRequest,
+    TaxonDefinition,
     TaxonParameters,
     UniverseRow,
+    alias_rows,
     is_step_input,
     search_node,
     threshold_node,
@@ -70,6 +74,11 @@ _SEARCH_TABULAR = Shape(
     template="/record-types/{rt}/searches/{s}/reports/attributesTabular",
 )
 _DEFINITION = "/record-types/{rt}/searches/{s}"
+_SEARCH_TABLE = Shape(
+    method="POST", template="/record-types/{rt}/searches/{s}/reports/tableTabular"
+)
+_TAXON_DEFINITION = Shape(method="GET", template=_DEFINITION)
+_TAXON_READS = (_SEARCH_TABULAR, _SEARCH_TABLE, _TAXON_DEFINITION)
 _STEP_READ = Shape(method="GET", template="/users/{u}/steps/{id}")
 _STRATEGY_READ = Shape(method="GET", template="/users/{u}/strategies/{id}")
 _TREE_WRITES = (
@@ -435,6 +444,67 @@ def _put_pair(
     return True
 
 
+def _put_aliases(facts: FactStore, request: SearchTableRequest, body: bytes) -> bool:
+    if request.report_config.tables != [ALIAS_TABLE]:
+        return False
+    organisms = TaxonParameters.model_validate(
+        request.search_config.parameters
+    ).organism
+    for row in alias_rows(body):
+        facts.put_alias(row.alias, row.gene)
+    for organism in organisms:
+        facts.put_alias_read(organism)
+    return True
+
+
+def _put_site_organisms(facts: FactStore, body: bytes) -> None:
+    organisms = TaxonDefinition.model_validate_json(body).organisms()
+    if organisms is not None:
+        facts.put_site_organisms(organisms)
+
+
+def _taxon(seen: _Seen) -> bool:
+    return (seen.slots["{rt}"], seen.slots["{s}"]) == (_TRANSCRIPT, _TAXON)
+
+
+def _stored_taxon(store: WireStore, facts: FactStore, seen: _Seen) -> bool:
+    body = seen.exchange.request_bytes()
+    match seen.shape:
+        case shape if shape == _SEARCH_TABULAR:
+            _put_universe(
+                facts,
+                SearchTabularRequest.model_validate_json(body),
+                _response(store, seen.exchange),
+                seen.exchange.key(),
+            )
+            return True
+        case shape if shape == _SEARCH_TABLE:
+            return _put_aliases(
+                facts,
+                SearchTableRequest.model_validate_json(body),
+                _response(store, seen.exchange),
+            )
+        case shape if shape == _TAXON_DEFINITION:
+            _put_site_organisms(facts, _response(store, seen.exchange))
+            return False
+        case _:
+            return False
+
+
+def _stored_pair(
+    store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen
+) -> bool:
+    read = steps.ortholog_read(int(seen.slots["{id}"]))
+    if read is None:
+        return False
+    return _put_pair(
+        facts,
+        read,
+        TabularRequest.model_validate_json(seen.exchange.request_bytes()),
+        _response(store, seen.exchange),
+    )
+
+
 def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> bool:
     body = seen.exchange.request_bytes()
     match seen.shape:
@@ -443,6 +513,7 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
             request = ReportRequest.model_validate_json(body)
             call = steps.call(int(seen.slots["{id}"]))
             _read(facts, call, request, answer, seen.exchange)
+            return True
         case shape if shape == _SEARCH_REPORT:
             answer = ReportAnswer.model_validate_json(_response(store, seen.exchange))
             searched = SearchReportRequest.model_validate_json(body)
@@ -452,28 +523,13 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
                 parameters=searched.search_config.parameters,
             )
             _read(facts, call, searched, answer, seen.exchange)
-        case shape if shape == _SEARCH_TABULAR:
-            if (seen.slots["{rt}"], seen.slots["{s}"]) != (_TRANSCRIPT, _TAXON):
-                return False
-            _put_universe(
-                facts,
-                SearchTabularRequest.model_validate_json(body),
-                _response(store, seen.exchange),
-                seen.exchange.key(),
-            )
+            return True
         case shape if shape == _STEP_TABULAR:
-            read = steps.ortholog_read(int(seen.slots["{id}"]))
-            if read is None:
-                return False
-            return _put_pair(
-                facts,
-                read,
-                TabularRequest.model_validate_json(body),
-                _response(store, seen.exchange),
-            )
+            return _stored_pair(store, facts, steps, seen)
+        case shape if shape in _TAXON_READS and _taxon(seen):
+            return _stored_taxon(store, facts, seen)
         case _:
             return False
-    return True
 
 
 def _read_back(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> None:

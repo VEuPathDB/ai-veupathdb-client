@@ -9,12 +9,14 @@ from veupathdb.testing.wire.bench.inventory import Shape, shape_of, slots_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
+    IdListNode,
     LeafNode,
     Node,
     Op,
     OrthologNode,
     ThresholdNode,
 )
+from veupathdb.testing.wire.bench.wdk_bodies import search_node
 from veupathdb.testing.wire.idmap import IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID, exchange_key
 
@@ -23,6 +25,8 @@ FamilyName = Literal["keyed", "state", "computed"]
 STEP_ID_BASE = 200_000_001
 STRATEGY_ID_BASE = 300_000_001
 DATASET_ID_BASE = 400_000_001
+GENE_BY_LOCUS_TAG = "GeneByLocusTag"
+_TRANSCRIPT = "transcript"
 
 
 class AnswerRequest(BaseModel):
@@ -79,11 +83,20 @@ class IdCounter:
         return taken
 
 
+SearchNode = LeafNode | ThresholdNode | IdListNode
+
+
+class _LocusTagParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ds_gene_ids: int
+
+
 class LeafStep(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     kind: Literal["leaf"] = "leaf"
-    node: LeafNode | ThresholdNode
+    node: SearchNode
 
     def arity(self) -> int:
         return 0
@@ -168,7 +181,31 @@ class CaseState:
         self.steps: dict[int, StepRecord] = {}
         self.strategies: dict[int, StrategyRecord] = {}
         self.datasets: dict[int, list[str]] = {}
+        self.dataset_contents: dict[str, int] = {}
         self.seeded = IdMap(FAKE_USER_ID)
+
+    def dataset(self, ids: list[str]) -> int:
+        content = " ".join(ids)
+        held = self.dataset_contents.get(content)
+        if held is not None:
+            return held
+        minted = self.dataset_ids.next()
+        self.datasets[minted] = list(ids)
+        self.dataset_contents[content] = minted
+        return minted
+
+    def search_node(
+        self, record_type: str, search: str, parameters: dict[str, str]
+    ) -> SearchNode | Miss:
+        if search != GENE_BY_LOCUS_TAG:
+            return search_node(record_type, search, parameters)
+        if record_type != _TRANSCRIPT:
+            return Miss(reason=f"{search} over record type {record_type}")
+        given = _LocusTagParameters.model_validate(parameters).ds_gene_ids
+        ids = self.datasets.get(given)
+        if ids is None:
+            return Miss(reason=f"dataset {given} is not in the case")
+        return IdListNode(ids=tuple(ids))
 
     def reported(self, step_id: int) -> None:
         step = self.steps.get(step_id)

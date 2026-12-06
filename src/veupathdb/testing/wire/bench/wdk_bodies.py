@@ -264,6 +264,82 @@ UNIVERSE_COLUMNS = frozenset(UniverseRow.model_fields)
 PAIR_COLUMNS = frozenset(PairRow.model_fields)
 
 
+class TableConfig(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, extra="forbid", frozen=True)
+
+    tables: list[str]
+    include_header: Literal[True]
+    attachment_type: Literal["text", "plain"]
+
+
+class SearchTableRequest(_Wdk):
+    search_config: SentConfig
+    report_config: TableConfig
+
+
+ALIAS_TABLE = "Alias"
+_ALIAS_COLUMNS = ("Gene ID", "Name/ID/Alias")
+
+
+class AliasRow(BaseModel, frozen=True):
+    gene: str = Field(min_length=1)
+    alias: str = Field(min_length=1)
+
+
+def alias_rows(body: bytes) -> list[AliasRow]:
+    header, *lines = body.decode().splitlines()
+    columns = header.split("\t")
+    if tuple(columns[: len(_ALIAS_COLUMNS)]) != _ALIAS_COLUMNS:
+        message = f"an alias table read with columns {columns}"
+        raise ValueError(message)
+    rows: list[AliasRow] = []
+    for line in lines:
+        values = line.split("\t")
+        if len(values) != len(columns):
+            message = f"an alias table row has {len(values)} of {len(columns)} columns"
+            raise ValueError(message)
+        rows.append(AliasRow(gene=values[0], alias=values[1]))
+    return rows
+
+
+class _Term(_Plain):
+    term: str
+
+
+class VocabularyNode(_Plain):
+    data: _Term
+    children: list[VocabularyNode] = Field(default_factory=list)
+
+    def leaves(self) -> list[str]:
+        if not self.children:
+            return [self.data.term]
+        return [term for child in self.children for term in child.leaves()]
+
+
+class _OrganismParameter(_Wdk):
+    name: str
+    vocabulary: VocabularyNode | list[JSONValue] | None = None
+
+
+class _TaxonData(_Wdk):
+    parameters: list[_OrganismParameter] = Field(default_factory=list)
+
+
+class TaxonDefinition(_Wdk):
+    search_data: _TaxonData
+
+    def organisms(self) -> list[str] | None:
+        for parameter in self.search_data.parameters:
+            match parameter:
+                case _OrganismParameter(
+                    name="organism", vocabulary=VocabularyNode() as tree
+                ):
+                    return tree.leaves()
+                case _:
+                    pass
+        return None
+
+
 class TaxonParameters(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

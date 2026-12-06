@@ -69,6 +69,11 @@ UNIVERSES: dict[str, list[tuple[tuple[str, str], str, str, str]]] = {
     ],
     PV: [(VA, "1", "1", "1"), (VB, "2", "1", "1")],
 }
+ALIAS_COLUMNS = ("Gene ID", "Name/ID/Alias", "Type", "Source")
+ALIASES: dict[str, list[tuple[str, str]]] = {
+    PF: [(A1[0], "PFA_OLD"), (C1[0], "SHARED"), (D1[0], "SHARED")],
+    PV: [],
+}
 CUT = "P" * 4000
 PAIRS: dict[tuple[str, str, str], list[tuple[tuple[str, str], str]]] = {
     (PF, PF, "yes"): [(A1, A1[0]), (A2, A1[0]), (B1, B1[0]), (C1, f"{C1[0]},{D1[0]}")],
@@ -179,10 +184,25 @@ def _universe(exchange: Exchange) -> bytes:
     sent = _Searched.model_validate_json(exchange.request_bytes()).searchConfig
     (organism,) = _Organisms.model_validate(sent.parameters).organism
     rows = [
-        [gene, transcript, "PlasmoDB", organism, tm, exons, gene_exons]
+        [gene, transcript, "PlasmoDB", organism, tm, exons, gene_exons, "1200"]
         for (gene, transcript), tm, exons, gene_exons in UNIVERSES[organism]
     ]
     return _tabular(UNIVERSE_ATTRIBUTES, rows)
+
+
+def _aliases(exchange: Exchange) -> bytes:
+    sent = _Searched.model_validate_json(exchange.request_bytes()).searchConfig
+    (organism,) = _Organisms.model_validate(sent.parameters).organism
+    rows = [
+        [gene, alias, "previous ID", "PlasmoDB"] for gene, alias in ALIASES[organism]
+    ]
+    return _tabular(ALIAS_COLUMNS, rows)
+
+
+def _universal(exchange: Exchange) -> bytes:
+    if exchange.path.endswith("/reports/tableTabular"):
+        return _aliases(exchange)
+    return _universe(exchange)
 
 
 def _pair(steps: list[_Step]) -> bytes:
@@ -256,12 +276,12 @@ def _answered(
     if exchange.method == "GET":
         return exchange, _definition(exchange)
     if exchange.method != "POST" or not exchange.path.endswith(
-        ("/reports/standard", "/reports/attributesTabular")
+        ("/reports/standard", "/reports/attributesTabular", "/reports/tableTabular")
     ):
         return exchange, None
     match kind:
         case "universe":
-            return exchange, _universe(exchange)
+            return exchange, _universal(exchange)
         case "pairs":
             steps = [
                 _Step.model_validate_json(e.request_bytes())

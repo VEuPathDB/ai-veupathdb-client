@@ -28,6 +28,8 @@ class RecordIndex:
     ) -> None:
         self._records: list[RecordId] = []
         self._by_transcript: dict[str, int] = {}
+        self._by_folded_transcript: dict[str, list[int]] = {}
+        self._by_folded_gene: dict[str, list[int]] = {}
         for record in records:
             self._append(record)
         self._on_add = on_add
@@ -36,6 +38,8 @@ class RecordIndex:
         i = len(self._records)
         self._records.append(record)
         self._by_transcript[record.transcript] = i
+        self._by_folded_transcript.setdefault(record.transcript.lower(), []).append(i)
+        self._by_folded_gene.setdefault(record.gene.lower(), []).append(i)
         return i
 
     def add(self, record: RecordId) -> int:
@@ -52,6 +56,17 @@ class RecordIndex:
 
     def index_of(self, transcript: str) -> int | None:
         return self._by_transcript.get(transcript)
+
+    def transcripts_named(self, name: str) -> list[int]:
+        return list(self._by_folded_transcript.get(name.lower(), ()))
+
+    def genes_named(self, name: str) -> frozenset[str]:
+        held = self._by_folded_gene.get(name.lower(), ())
+        return frozenset(self._records[i].gene for i in held)
+
+    def transcripts_of(self, gene: str) -> list[int]:
+        held = self._by_folded_gene.get(gene.lower(), ())
+        return [i for i in held if self._records[i].gene == gene]
 
     def record(self, i: int) -> RecordId:
         return self._records[i]

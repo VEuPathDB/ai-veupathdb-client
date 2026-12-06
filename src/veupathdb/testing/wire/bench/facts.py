@@ -73,13 +73,21 @@ CREATE TABLE IF NOT EXISTS parameter_values (
     PRIMARY KEY (search, name, sent)
 );
 CREATE TABLE IF NOT EXISTS aliases (
-    alias TEXT PRIMARY KEY,
-    gene TEXT NOT NULL
+    alias TEXT NOT NULL COLLATE NOCASE,
+    gene TEXT NOT NULL,
+    PRIMARY KEY (alias, gene)
+);
+CREATE TABLE IF NOT EXISTS alias_reads (
+    organism TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS site_organisms (
+    organism TEXT PRIMARY KEY
 );
 """
 
 SqlValue = bytes | str | int | float | None
 _DUMPS: dict[str, str] = {
+    "alias_reads": "SELECT * FROM alias_reads",
     "aliases": "SELECT * FROM aliases",
     "attributes": "SELECT * FROM attributes",
     "keyed": "SELECT * FROM keyed",
@@ -89,6 +97,7 @@ _DUMPS: dict[str, str] = {
     "parameter_values": "SELECT * FROM parameter_values",
     "records": "SELECT * FROM records",
     "relations": "SELECT * FROM relations",
+    "site_organisms": "SELECT * FROM site_organisms",
     "universes": "SELECT * FROM universes",
 }
 _PARAMETERS = TypeAdapter(dict[str, str])
@@ -507,14 +516,43 @@ class FactStore:
 
     def put_alias(self, alias: str, gene: str) -> None:
         self._db.execute(
-            "INSERT OR REPLACE INTO aliases (alias, gene) VALUES (?, ?)", (alias, gene)
+            "INSERT OR IGNORE INTO aliases (alias, gene) VALUES (?, ?)", (alias, gene)
         )
 
-    def alias(self, alias: str) -> str | None:
+    def alias_genes(self, alias: str) -> list[str]:
+        rows = self._db.execute(
+            "SELECT DISTINCT gene FROM aliases WHERE alias = ? ORDER BY gene", (alias,)
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def put_alias_read(self, organism: str) -> None:
+        self._db.execute(
+            "INSERT OR IGNORE INTO alias_reads (organism) VALUES (?)", (organism,)
+        )
+
+    def alias_read(self, organism: str) -> bool:
         row = self._db.execute(
-            "SELECT gene FROM aliases WHERE alias = ?", (alias,)
+            "SELECT 1 FROM alias_reads WHERE organism = ?", (organism,)
         ).fetchone()
-        return None if row is None else str(row[0])
+        return row is not None
+
+    def site_organisms(self) -> frozenset[str]:
+        rows = self._db.execute("SELECT organism FROM site_organisms").fetchall()
+        return frozenset(str(row[0]) for row in rows)
+
+    def put_site_organisms(self, organisms: Sequence[str]) -> None:
+        held = self.site_organisms()
+        if held:
+            _agree("the site organisms", "members", held, frozenset(organisms))
+            return
+        self._db.executemany(
+            "INSERT INTO site_organisms (organism) VALUES (?)",
+            [(organism,) for organism in organisms],
+        )
+
+    def every_alias_table_read(self) -> bool:
+        organisms = self.site_organisms()
+        return bool(organisms) and all(self.alias_read(o) for o in organisms)
 
     def put_parameter_value(self, search: str, name: str, sent: str, read: str) -> None:
         held = self.parameter_value(search, name, sent)

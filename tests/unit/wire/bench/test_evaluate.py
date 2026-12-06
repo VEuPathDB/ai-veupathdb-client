@@ -18,6 +18,7 @@ from veupathdb.testing.wire.bench.facts import (
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import (
     CombineNode,
+    IdListNode,
     LeafNode,
     Op,
     OrthologNode,
@@ -526,3 +527,101 @@ def test_a_threshold_names_only_a_column_the_read_checks() -> None:
                 "high": "1",
             }
         )
+
+
+def _ids(*ids: str) -> IdListNode:
+    return IdListNode(ids=ids)
+
+
+def test_a_current_gene_id_gives_every_transcript_of_its_gene(
+    store: FactStore,
+) -> None:
+    at = _universe(store)
+
+    answer = evaluate(_ids("g2", "G1"), store)
+
+    assert answer == Answer(
+        bits=FrozenBitMap([at["G2.1"], at["G1.1"], at["G1.2"]]),
+        counts=Counts(total=3, display=2),
+        order=[at["G2.1"], at["G1.1"], at["G1.2"]],
+    )
+
+
+def test_a_transcript_id_gives_that_transcript_only(store: FactStore) -> None:
+    at = _universe(store)
+
+    answer = evaluate(_ids("G1.2", "g4.1"), store)
+
+    assert answer == Answer(
+        bits=FrozenBitMap([at["G1.2"], at["G4.1"]]),
+        counts=Counts(total=2, display=2),
+        order=[at["G1.2"], at["G4.1"]],
+    )
+
+
+def test_an_alias_gives_every_transcript_of_each_gene_it_names(
+    store: FactStore,
+) -> None:
+    at = _universe(store)
+    store.put_alias("OLD1", "G1")
+    store.put_alias("SHARED", "G2")
+    store.put_alias("SHARED", "G4")
+
+    one = evaluate(_ids("old1"), store)
+    shared = evaluate(_ids("G4", "SHARED"), store)
+
+    assert one == Answer(
+        bits=FrozenBitMap([at["G1.1"], at["G1.2"]]),
+        counts=Counts(total=2, display=1),
+        order=[at["G1.1"], at["G1.2"]],
+    )
+    assert type(shared) is Answer
+    assert shared.order == [at["G4.1"], at["G2.1"]]
+
+
+def test_an_input_that_reaches_two_new_genes_has_no_order(store: FactStore) -> None:
+    _universe(store)
+    store.put_alias("SHARED", "G2")
+    store.put_alias("SHARED", "G4")
+
+    answer = evaluate(_ids("SHARED"), store)
+
+    assert type(answer) is Answer
+    assert (answer.counts, answer.order) == (Counts(total=2, display=2), None)
+
+
+def test_an_unknown_id_is_missing_until_every_alias_table_is_read(
+    store: FactStore,
+) -> None:
+    at = _universe(store)
+    store.put_site_organisms([_TOXO])
+
+    before = evaluate(_ids("G2", "NOPE", "G2 "), store)
+    store.put_alias_read(_TOXO)
+    after = evaluate(_ids("G2", "NOPE", "G2 "), store)
+
+    assert before == Missing(what="id NOPE is neither a current id nor a read alias")
+    assert after == Answer(
+        bits=FrozenBitMap([at["G2.1"]]),
+        counts=Counts(total=1, display=1),
+        order=[at["G2.1"]],
+    )
+
+
+def test_a_gene_outside_a_read_universe_is_missing(store: FactStore) -> None:
+    _universe(store)
+
+    answer = evaluate(_ids("H1"), store)
+
+    assert answer == Missing(what="organism of gene H1")
+
+
+def test_an_id_list_inside_a_combine_is_its_set(store: FactStore) -> None:
+    at = _universe(store)
+
+    answer = evaluate(
+        CombineNode(op="UNION", left=_ids("G2"), right=_ids("G4.1")), store
+    )
+
+    assert type(answer) is Answer
+    assert answer.bits == FrozenBitMap([at["G2.1"], at["G4.1"]])

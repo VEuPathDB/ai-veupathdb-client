@@ -48,8 +48,13 @@ class ThresholdNode(BaseModel, frozen=True):
         return value is not None and self.low <= value <= self.high
 
 
+class IdListNode(BaseModel, frozen=True):
+    kind: Literal["id_list"] = "id_list"
+    ids: tuple[str, ...]
+
+
 Node = Annotated[
-    LeafNode | CombineNode | OrthologNode | ThresholdNode,
+    LeafNode | CombineNode | OrthologNode | ThresholdNode | IdListNode,
     Field(discriminator="kind"),
 ]
 
@@ -62,7 +67,7 @@ def leaf_keys(node: Node) -> list[str]:
             return [*leaf_keys(left), *leaf_keys(right)]
         case OrthologNode(input=source):
             return leaf_keys(source)
-        case ThresholdNode():
+        case ThresholdNode() | IdListNode():
             return []
 
 
