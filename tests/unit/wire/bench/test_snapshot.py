@@ -28,6 +28,7 @@ from veupathdb.testing.wire.bench.snapshot import (
     SnapshotManifest,
     SnapshotRefusedError,
     keyed_store,
+    state_store,
     write_snapshot,
 )
 
@@ -101,6 +102,64 @@ def test_a_snapshot_holds_the_keyed_exchanges_of_its_host(tmp_path: Path) -> Non
     assert sorted(held) == [RECORD_TYPE, CATALOG]
     assert keyed.body(held[CATALOG]) == b'[{"urlSegment": "GenesWithSignalPeptide"}]'
     assert _manifest(tmp_path / "snap").keyed == 2
+
+
+def test_a_snapshot_holds_the_state_exchanges_of_its_host(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    wire = Recorder(store)
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    wire.add("DELETE", f"{SERVICE}/users/900000001/strategies/9", status=204)
+    _write(store, wire, "t/two")
+    toxo = Recorder(store, TOXO)
+    toxo.add("POST", "/toxo.qa/service/users/900000001/steps", {}, {"id": 8})
+    _write(store, toxo, "t/toxo")
+
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+
+    state = state_store(tmp_path / "snap")
+    held = [(exchange.method, exchange.path) for exchange in state]
+    assert held == [
+        ("POST", f"{SERVICE}/users/900000001/steps"),
+        ("DELETE", f"{SERVICE}/users/900000001/strategies/9"),
+    ]
+    assert state.body(next(iter(state))) == b'{"id": 7}'
+
+
+def test_a_seed_answer_outside_the_snapshot_has_no_body(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    wire = Recorder(store)
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    _write(store, wire, "t/two")
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+    other = WireStore(tmp_path / "b")
+    elsewhere = Recorder(other)
+    elsewhere.step(8, SIGNALP, SIGNALP_VALUES)
+
+    assert state_store(tmp_path / "snap").body(elsewhere.exchanges[0]) is None
+
+
+def test_a_snapshot_holds_the_record_type_of_each_search(tmp_path: Path) -> None:
+    store = WireStore(tmp_path / "a")
+    _counted(store, SIGNALP, SIGNALP_VALUES, 3)
+
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+
+    with Snapshot(tmp_path / "snap") as snapshot:
+        assert snapshot.record_types == {SIGNALP: "transcript"}
+
+
+def test_two_inputs_that_place_a_search_under_two_record_types_are_refused(
+    tmp_path: Path,
+) -> None:
+    first = WireStore(tmp_path / "a")
+    _counted(first, SIGNALP, SIGNALP_VALUES, 3)
+    second = WireStore(tmp_path / "b")
+    wire = Recorder(second)
+    wire.add("GET", f"{SERVICE}/record-types/gene/searches/{SIGNALP}", response={})
+    _write(second, wire, "t/gene")
+
+    with pytest.raises(SnapshotRefusedError, match=SIGNALP):
+        write_snapshot([first, second], PLASMO, tmp_path / "snap")
 
 
 def test_two_inputs_that_answer_one_key_differently_are_refused(

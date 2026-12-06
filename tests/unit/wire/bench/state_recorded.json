@@ -1,0 +1,451 @@
+{
+ "definitions": {
+  "boolean_question_TranscriptRecordClasses_TranscriptRecordClass": {
+   "urlSegment": "boolean_question_TranscriptRecordClasses_TranscriptRecordClass",
+   "displayName": "Combine Gene results",
+   "shortDisplayName": "Combine Gene results"
+  },
+  "GenesByGoTerm": {
+   "urlSegment": "GenesByGoTerm",
+   "displayName": "GO Term",
+   "shortDisplayName": "GO Term",
+   "description": "Find genes based on the Gene Ontology (G"
+  },
+  "GenesByChIPchippfal3D7_chipChipExper_Till_Voss_RSRC": {
+   "urlSegment": "GenesByChIPchippfal3D7_chipChipExper_Till_Voss_RSRC",
+   "displayName": "HP1 localization at virulence clusters ChIP on Chip Evidence",
+   "shortDisplayName": "Pf3D7 PfHP1 ChIP-Chip",
+   "description": "<p>Find all genes with evidence for expr"
+  }
+ },
+ "step_create": {
+  "request": {
+   "searchName": "GenesByGoTerm",
+   "searchConfig": {
+    "parameters": {
+     "organism": "[\"Plasmodium falciparum 3D7\"]",
+     "go_term": "N/A",
+     "go_term_evidence": "[\"Curated\", \"Computed\"]",
+     "go_term_slim": "No",
+     "go_typeahead": "[\"GO:0044217\"]"
+    }
+   },
+   "customName": "GO Term: Plasmodium falciparum 3D7, other organism part"
+  },
+  "response": {
+   "id": 227426360
+  }
+ },
+ "leaf_read": {
+  "displayName": "GO Term",
+  "description": "Find genes based on the Gene Ontology (G",
+  "displayPreferences": {},
+  "customName": "GO Term: Plasmodium falciparum 3D7, other organism part",
+  "ownerId": 900000001,
+  "shortDisplayName": "GO Term",
+  "baseCustomName": "GO Term: Plasmodium falciparum 3D7, other organism part",
+  "expanded": false,
+  "lastRunTime": "2026-12-01T11:28:07.194",
+  "hasCompleteStepAnalyses": false,
+  "searchName": "GenesByGoTerm",
+  "recordClassName": "transcript",
+  "createdTime": "2026-12-01T11:28:07.194",
+  "isFiltered": false,
+  "strategyId": null,
+  "id": 227426360,
+  "validation": {
+   "level": "RUNNABLE",
+   "isValid": true
+  },
+  "searchConfig": {
+   "wdkWeight": 0,
+   "columnFilters": {},
+   "filters": [
+    {
+     "name": "matched_transcript_filter_array",
+     "disabled": false,
+     "value": {
+      "values": [
+       "Y"
+      ]
+     }
+    }
+   ],
+   "parameters": {
+    "organism": "[\"Plasmodium falciparum 3D7\"]",
+    "go_term_evidence": "[\"Curated\",\"Computed\"]",
+    "go_term_slim": "No",
+    "go_typeahead": "[\"GO:0044217\"]",
+    "go_term": "N/A"
+   }
+  }
+ },
+ "combine_read": {
+  "displayName": "Combine Gene results",
+  "displayPreferences": {},
+  "customName": "Union",
+  "ownerId": 900000001,
+  "shortDisplayName": "Combine Gene results",
+  "baseCustomName": "Union",
+  "expanded": false,
+  "lastRunTime": "2026-12-01T11:28:10.709",
+  "hasCompleteStepAnalyses": false,
+  "searchName": "boolean_question_TranscriptRecordClasses_TranscriptRecordClass",
+  "recordClassName": "transcript",
+  "createdTime": "2026-12-01T11:28:10.709",
+  "isFiltered": false,
+  "strategyId": null,
+  "id": 227426380,
+  "validation": {
+   "level": "RUNNABLE",
+   "isValid": true
+  },
+  "searchConfig": {
+   "wdkWeight": 0,
+   "columnFilters": {},
+   "filters": [
+    {
+     "name": "gene_boolean_filter_array",
+     "disabled": false,
+     "value": {
+      "values": [
+       "YY",
+       "YN",
+       "NY"
+      ]
+     }
+    }
+   ],
+   "parameters": {
+    "bq_operator": "UNION",
+    "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass": "",
+    "bq_right_op_TranscriptRecordClasses_TranscriptRecordClass": ""
+   }
+  }
+ },
+ "strategy_create": {
+  "request": {
+   "name": "Find me a strategy that separates these controls, in exac...",
+   "isPublic": false,
+   "isSaved": false,
+   "stepTree": {
+    "stepId": 227426400,
+    "primaryInput": {
+     "stepId": 227426380,
+     "primaryInput": {
+      "stepId": 227426360
+     },
+     "secondaryInput": {
+      "stepId": 227426370
+     }
+    },
+    "secondaryInput": {
+     "stepId": 227426390
+    }
+   },
+   "description": "Combine results for Union."
+  },
+  "response": {
+   "id": 214698000
+  }
+ },
+ "strategy_read": {
+  "lastViewed": "2026-12-01T11:28:18.175",
+  "rootStepId": 227426400,
+  "signature": "b38c9db24105e01b",
+  "author": "E2E Account",
+  "releaseVersion": "72",
+  "isValid": true,
+  "description": "Combine results for Union.",
+  "leafAndTransformStepCount": 3,
+  "steps": {
+   "227426400": {
+    "displayName": "Combine Gene results",
+    "displayPreferences": {},
+    "customName": "Union",
+    "ownerId": 900000001,
+    "shortDisplayName": "Combine Gene results",
+    "baseCustomName": "Union",
+    "expanded": false,
+    "lastRunTime": "2026-12-01T11:28:14.287",
+    "hasCompleteStepAnalyses": false,
+    "estimatedSize": 991,
+    "searchName": "boolean_question_TranscriptRecordClasses_TranscriptRecordClass",
+    "recordClassName": "transcript",
+    "createdTime": "2026-12-01T11:28:14.287",
+    "isFiltered": false,
+    "strategyId": 214698000,
+    "id": 227426400,
+    "validation": {
+     "level": "SEMANTIC",
+     "isValid": true
+    },
+    "searchConfig": {
+     "wdkWeight": 0,
+     "columnFilters": {},
+     "filters": [
+      {
+       "name": "gene_boolean_filter_array",
+       "disabled": false,
+       "value": {
+        "values": [
+         "YY",
+         "YN",
+         "NY"
+        ]
+       }
+      }
+     ],
+     "parameters": {
+      "bq_operator": "UNION",
+      "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass": "227426380",
+      "bq_right_op_TranscriptRecordClasses_TranscriptRecordClass": "227426390"
+     }
+    }
+   },
+   "227426360": {
+    "displayName": "GO Term",
+    "description": "Find genes based on the Gene Ontology (G",
+    "displayPreferences": {},
+    "customName": "GO Term: Plasmodium falciparum 3D7, other organism part",
+    "ownerId": 900000001,
+    "shortDisplayName": "GO Term",
+    "baseCustomName": "GO Term: Plasmodium falciparum 3D7, other organism part",
+    "expanded": false,
+    "lastRunTime": "2026-12-01T11:28:07.194",
+    "hasCompleteStepAnalyses": false,
+    "estimatedSize": 637,
+    "searchName": "GenesByGoTerm",
+    "recordClassName": "transcript",
+    "createdTime": "2026-12-01T11:28:07.194",
+    "isFiltered": false,
+    "strategyId": 214698000,
+    "id": 227426360,
+    "validation": {
+     "level": "SEMANTIC",
+     "isValid": true
+    },
+    "searchConfig": {
+     "wdkWeight": 0,
+     "columnFilters": {},
+     "filters": [
+      {
+       "name": "matched_transcript_filter_array",
+       "disabled": false,
+       "value": {
+        "values": [
+         "Y"
+        ]
+       }
+      }
+     ],
+     "parameters": {
+      "organism": "[\"Plasmodium falciparum 3D7\"]",
+      "go_term_evidence": "[\"Curated\",\"Computed\"]",
+      "go_term_slim": "No",
+      "go_typeahead": "[\"GO:0044217\"]",
+      "go_term": "N/A"
+     }
+    }
+   },
+   "227426390": {
+    "displayName": "HP1 localization at virulence clusters ChIP on Chip Evidence",
+    "description": "<p>Find all genes with evidence for expr",
+    "displayPreferences": {},
+    "customName": "HP1 localization at virulence clusters ChIP on Chip Evidence",
+    "ownerId": 900000001,
+    "shortDisplayName": "Pf3D7 PfHP1 ChIP-Chip",
+    "baseCustomName": "HP1 localization at virulence clusters ChIP on Chip Evidence",
+    "expanded": false,
+    "lastRunTime": "2026-12-01T11:28:12.469",
+    "hasCompleteStepAnalyses": false,
+    "estimatedSize": 479,
+    "searchName": "GenesByChIPchippfal3D7_chipChipExper_Till_Voss_RSRC",
+    "recordClassName": "transcript",
+    "createdTime": "2026-12-01T11:28:12.469",
+    "isFiltered": false,
+    "strategyId": 214698000,
+    "id": 227426390,
+    "validation": {
+     "level": "SEMANTIC",
+     "isValid": true
+    },
+    "searchConfig": {
+     "wdkWeight": 0,
+     "columnFilters": {},
+     "filters": [
+      {
+       "name": "matched_transcript_filter_array",
+       "disabled": false,
+       "value": {
+        "values": [
+         "Y"
+        ]
+       }
+      }
+     ],
+     "parameters": {
+      "chipchip_samples_pfal3D7_chipChipExper_Till_Voss_RSRC": "{\"filters\":[]}",
+      "chip_distance": "1000",
+      "chip_direction": "Either",
+      "chip_score": "0"
+     }
+    }
+   },
+   "227426370": {
+    "displayName": "GO Term",
+    "description": "Find genes based on the Gene Ontology (G",
+    "displayPreferences": {},
+    "customName": "GO Term: Plasmodium falciparum 3D7, biological process involved in...",
+    "ownerId": 900000001,
+    "shortDisplayName": "GO Term",
+    "baseCustomName": "GO Term: Plasmodium falciparum 3D7, biological process involved in...",
+    "expanded": false,
+    "lastRunTime": "2026-12-01T11:28:08.897",
+    "hasCompleteStepAnalyses": false,
+    "estimatedSize": 417,
+    "searchName": "GenesByGoTerm",
+    "recordClassName": "transcript",
+    "createdTime": "2026-12-01T11:28:08.897",
+    "isFiltered": false,
+    "strategyId": 214698000,
+    "id": 227426370,
+    "validation": {
+     "level": "SEMANTIC",
+     "isValid": true
+    },
+    "searchConfig": {
+     "wdkWeight": 0,
+     "columnFilters": {},
+     "filters": [
+      {
+       "name": "matched_transcript_filter_array",
+       "disabled": false,
+       "value": {
+        "values": [
+         "Y"
+        ]
+       }
+      }
+     ],
+     "parameters": {
+      "organism": "[\"Plasmodium falciparum 3D7\"]",
+      "go_term_evidence": "[\"Curated\",\"Computed\"]",
+      "go_term_slim": "No",
+      "go_typeahead": "[\"GO:0044403\"]",
+      "go_term": "N/A"
+     }
+    }
+   },
+   "227426380": {
+    "displayName": "Combine Gene results",
+    "displayPreferences": {},
+    "customName": "Union",
+    "ownerId": 900000001,
+    "shortDisplayName": "Combine Gene results",
+    "baseCustomName": "Union",
+    "expanded": false,
+    "lastRunTime": "2026-12-01T11:28:10.709",
+    "hasCompleteStepAnalyses": false,
+    "estimatedSize": 765,
+    "searchName": "boolean_question_TranscriptRecordClasses_TranscriptRecordClass",
+    "recordClassName": "transcript",
+    "createdTime": "2026-12-01T11:28:10.709",
+    "isFiltered": false,
+    "strategyId": 214698000,
+    "id": 227426380,
+    "validation": {
+     "level": "SEMANTIC",
+     "isValid": true
+    },
+    "searchConfig": {
+     "wdkWeight": 0,
+     "columnFilters": {},
+     "filters": [
+      {
+       "name": "gene_boolean_filter_array",
+       "disabled": false,
+       "value": {
+        "values": [
+         "YY",
+         "YN",
+         "NY"
+        ]
+       }
+      }
+     ],
+     "parameters": {
+      "bq_operator": "UNION",
+      "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass": "227426360",
+      "bq_right_op_TranscriptRecordClasses_TranscriptRecordClass": "227426370"
+     }
+    }
+   }
+  },
+  "stepTree": {
+   "secondaryInput": {
+    "stepId": 227426390
+   },
+   "primaryInput": {
+    "secondaryInput": {
+     "stepId": 227426370
+    },
+    "primaryInput": {
+     "stepId": 227426360
+    },
+    "stepId": 227426380
+   },
+   "stepId": 227426400
+  },
+  "isDeleted": false,
+  "estimatedSize": -1,
+  "isSaved": false,
+  "isExample": false,
+  "organization": "Strategist e2e",
+  "name": "Find me a strategy that separates these controls, in exac...",
+  "recordClassName": "transcript",
+  "createdTime": "2026-12-01T11:28:17.252866",
+  "isPublic": false,
+  "strategyId": 214698000,
+  "lastModified": "2026-12-01T11:28:17.252866",
+  "nameOfFirstStep": "GO Term"
+ },
+ "list_item": {
+  "lastViewed": "2026-12-01T11:28:18.175",
+  "rootStepId": 227426400,
+  "signature": "b38c9db24105e01b",
+  "author": "E2E Account",
+  "releaseVersion": "72",
+  "isValid": true,
+  "description": "Combine results for Union.",
+  "leafAndTransformStepCount": 3,
+  "isDeleted": false,
+  "isSaved": false,
+  "isExample": false,
+  "organization": "Strategist e2e",
+  "name": "Find me a strategy that separates these controls, in exac...",
+  "recordClassName": "transcript",
+  "createdTime": "2026-12-01T11:28:17.252866",
+  "isPublic": false,
+  "strategyId": 214698000,
+  "lastModified": "2026-12-01T11:28:17.252",
+  "nameOfFirstStep": "GO Term"
+ },
+ "duplicated": {
+  "stepTree": {
+   "secondaryInput": {
+    "stepId": 227426450
+   },
+   "primaryInput": {
+    "secondaryInput": {
+     "stepId": 227426440
+    },
+    "primaryInput": {
+     "stepId": 227426430
+    },
+    "stepId": 227426420
+   },
+   "stepId": 227426410
+  }
+ }
+}

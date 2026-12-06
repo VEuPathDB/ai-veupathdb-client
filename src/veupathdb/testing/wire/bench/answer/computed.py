@@ -7,7 +7,6 @@ from pydantic.alias_generators import to_camel
 from pyroaring import FrozenBitMap
 
 from veupathdb.json_types import JSONValue
-from veupathdb.testing.wire.bench.answer import state
 from veupathdb.testing.wire.bench.answer.model import (
     Answered,
     AnswerRequest,
@@ -280,14 +279,18 @@ def _searched(request: AnswerRequest, snapshot: Snapshot) -> Answered | Miss:
 def _stepped(
     request: AnswerRequest, case: CaseState, snapshot: Snapshot
 ) -> Answered | Miss:
-    tree = state.step_tree(int(request.slots()["{id}"]), case, snapshot)
+    step_id = int(request.slots()["{id}"])
+    tree = case.node(step_id)
     if isinstance(tree, Miss):
         return tree
     try:
         sent = ReportRequest.model_validate_json(request.body)
     except ValidationError as error:
         return _unread(error)
-    return _served(tree, sent, snapshot.facts)
+    served = _served(tree, sent, snapshot.facts)
+    if isinstance(served, Answered):
+        case.reported(step_id)
+    return served
 
 
 def answer(
@@ -304,7 +307,7 @@ def answer(
 
 
 def estimated_size(step_id: int, case: CaseState, snapshot: Snapshot) -> int | Miss:
-    tree = state.step_tree(step_id, case, snapshot)
+    tree = case.node(step_id)
     if isinstance(tree, Miss):
         return tree
     answer = evaluate(tree, snapshot.facts)

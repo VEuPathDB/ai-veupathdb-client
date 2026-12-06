@@ -11,7 +11,7 @@ from veupathdb.testing import NEEDS_QA_RECORDING
 from veupathdb.testing.qa_sites import needs_qa_recording
 from veupathdb.testing.wdk_fixtures import fixture_request, load_recorded
 from veupathdb.testing.wire import WireStore
-from veupathdb.testing.wire.bench.answer import computed, state
+from veupathdb.testing.wire.bench.answer import computed
 from veupathdb.testing.wire.bench.answer.model import (
     Answered,
     AnswerRequest,
@@ -42,21 +42,23 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
         yield opened
 
 
-class Trees:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+class Trees(CaseState):
+    def __init__(self) -> None:
+        super().__init__("case-1")
         self.held: dict[int, Node] = {}
-        monkeypatch.setattr(state, "step_tree", self.step_tree)
+        self.reports: list[int] = []
 
-    def step_tree(
-        self, step_id: int, case: CaseState, snapshot: Snapshot
-    ) -> Node | Miss:
+    def node(self, step_id: int) -> Node | Miss:
         tree = self.held.get(step_id)
         return Miss(reason=f"no step {step_id}") if tree is None else tree
 
+    def reported(self, step_id: int) -> None:
+        self.reports.append(step_id)
+
 
 @pytest.fixture
-def trees(monkeypatch: pytest.MonkeyPatch) -> Trees:
-    return Trees(monkeypatch)
+def trees() -> Trees:
+    return Trees()
 
 
 def _record(gene: str, transcript: str) -> RecordId:
@@ -286,7 +288,7 @@ def test_a_step_page_over_a_boolean_is_in_primary_key_order(
         }
     }
 
-    served = _served(computed.answer(_stepped(7, body), CASE, snapshot))
+    served = _served(computed.answer(_stepped(7, body), trees, snapshot))
 
     assert served["meta"] == _meta(
         (4, 3, 4, 3, 2), ["primary_key", "tm_count"], {"offset": 1, "numRecords": 2}
@@ -335,7 +337,7 @@ def test_a_step_report_has_the_recorded_field_shape(
         }
     }
 
-    served = _served(computed.answer(_stepped(7, body), CASE, snapshot))
+    served = _served(computed.answer(_stepped(7, body), trees, snapshot))
 
     assert _shape(served) == _shape(recorded)
     assert list(served) == ["records", "meta"]
@@ -348,7 +350,7 @@ def test_a_report_without_pagination_gives_every_record(
     trees.held[7] = union
     body: JSONObject = {"reportConfig": {"attributes": ["primary_key"]}}
 
-    served = _served(computed.answer(_stepped(7, body), CASE, snapshot))
+    served = _served(computed.answer(_stepped(7, body), trees, snapshot))
 
     assert served["meta"] == _meta(
         (4, 3, 4, 3, 4), ["primary_key"], {"offset": 0, "numRecords": -1}
@@ -373,7 +375,7 @@ def test_an_attribute_the_store_does_not_hold_is_a_miss(
         }
     }
 
-    missed = computed.answer(_stepped(7, body), CASE, snapshot)
+    missed = computed.answer(_stepped(7, body), trees, snapshot)
 
     assert missed == Miss(reason=f"attribute gene_name of {at['PF3D7_0100100.1']}")
 
@@ -466,7 +468,7 @@ def test_the_view_keeps_each_genes_longest_transcript_in_the_answers_order(
 ) -> None:
     trees.held[7] = _lengths(snapshot, lengths=True)
 
-    served = _served(computed.answer(_stepped(7, _representative(10)), CASE, snapshot))
+    served = _served(computed.answer(_stepped(7, _representative(10)), trees, snapshot))
 
     assert served["meta"] == _meta(
         (5, 3, 3, 3, 3), ["primary_key"], {"offset": 0, "numRecords": 10}
@@ -477,7 +479,7 @@ def test_the_view_keeps_each_genes_longest_transcript_in_the_answers_order(
 def test_a_counts_only_view_needs_no_lengths(snapshot: Snapshot, trees: Trees) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 
-    served = _served(computed.answer(_stepped(7, _representative(0)), CASE, snapshot))
+    served = _served(computed.answer(_stepped(7, _representative(0)), trees, snapshot))
 
     assert served == {
         "records": [],
@@ -490,7 +492,7 @@ def test_a_view_page_without_lengths_is_a_miss(
 ) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 
-    missed = computed.answer(_stepped(7, _representative(1)), CASE, snapshot)
+    missed = computed.answer(_stepped(7, _representative(1)), trees, snapshot)
 
     assert type(missed) is Miss
     assert missed.reason.startswith(f"attribute {LENGTH} of ")
@@ -502,7 +504,7 @@ def test_a_counts_only_view_of_a_count_only_leaf_reads_its_stored_counts(
     key = _count_only(snapshot, SIGNALP, {}, Counts(total=3, display=2))
     trees.held[7] = LeafNode(key=key)
 
-    served = _served(computed.answer(_stepped(7, _representative(0)), CASE, snapshot))
+    served = _served(computed.answer(_stepped(7, _representative(0)), trees, snapshot))
 
     assert served == {
         "records": [],
@@ -518,7 +520,7 @@ def test_a_counts_only_view_of_a_combine_needs_its_records(
         op="UNION", left=LeafNode(key=key), right=LeafNode(key=key)
     )
 
-    missed = computed.answer(_stepped(7, _representative(0)), CASE, snapshot)
+    missed = computed.answer(_stepped(7, _representative(0)), trees, snapshot)
 
     assert missed == Miss(reason=f"bits of leaf {key}")
 
@@ -529,7 +531,7 @@ def test_a_view_page_of_a_count_only_leaf_is_a_miss(
     key = _count_only(snapshot, SIGNALP, {}, Counts(total=3, display=2))
     trees.held[7] = LeafNode(key=key)
 
-    missed = computed.answer(_stepped(7, _representative(1)), CASE, snapshot)
+    missed = computed.answer(_stepped(7, _representative(1)), trees, snapshot)
 
     assert missed == Miss(reason="records of the answer for the view")
 
@@ -568,13 +570,13 @@ def test_a_report_this_family_cannot_compute_is_a_miss(
 ) -> None:
     trees.held[7] = _lengths(snapshot, lengths=True)
 
-    assert computed.answer(_stepped(7, body), CASE, snapshot) == Miss(reason=reason)
+    assert computed.answer(_stepped(7, body), trees, snapshot) == Miss(reason=reason)
 
 
 def test_an_unread_request_body_is_a_miss(snapshot: Snapshot, trees: Trees) -> None:
     trees.held[7] = _lengths(snapshot, lengths=True)
 
-    missed = computed.answer(_stepped(7, {}), CASE, snapshot)
+    missed = computed.answer(_stepped(7, {}), trees, snapshot)
 
     assert type(missed) is Miss
     assert missed.reason.startswith("an unread report request: ")
@@ -585,15 +587,21 @@ def test_a_step_without_a_tree_is_the_state_familys_miss(
 ) -> None:
     body: JSONObject = {"reportConfig": {}}
 
-    assert computed.answer(_stepped(9, body), CASE, snapshot) == Miss(
+    assert computed.answer(_stepped(9, body), trees, snapshot) == Miss(
         reason="no step 9"
     )
 
 
-def test_the_state_family_holds_no_step_tree_yet(snapshot: Snapshot) -> None:
-    assert state.step_tree(9, CASE, snapshot) == Miss(
-        reason="the state family holds no step tree yet"
-    )
+def test_a_served_step_report_clears_the_steps_size(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=True)
+
+    _served(computed.answer(_stepped(7, _representative(1)), trees, snapshot))
+    computed.answer(_stepped(7, {}), trees, snapshot)
+    computed.answer(_stepped(8, {"reportConfig": {}}), trees, snapshot)
+
+    assert trees.reports == [7]
 
 
 @pytest.mark.parametrize(
@@ -609,7 +617,7 @@ def test_other_computed_shapes_stay_misses(
 ) -> None:
     trees.held[7] = _lengths(snapshot, lengths=True)
 
-    missed = computed.answer(_stepped(7, {}, tail), CASE, snapshot)
+    missed = computed.answer(_stepped(7, {}, tail), trees, snapshot)
 
     assert type(missed) is Miss
     assert missed.reason.startswith("the computed family does not answer POST ")
@@ -634,12 +642,12 @@ def test_the_estimated_size_follows_a_step_edit(
     assert type(union) is CombineNode
     trees.held[7] = union
 
-    before = computed.estimated_size(7, CASE, snapshot)
+    before = computed.estimated_size(7, trees, snapshot)
     trees.held[7] = union.model_copy(update={"op": "MINUS"})
-    after = computed.estimated_size(7, CASE, snapshot)
+    after = computed.estimated_size(7, trees, snapshot)
 
     assert (before, after) == (3, 1)
-    assert computed.estimated_size(8, CASE, snapshot) == Miss(reason="no step 8")
+    assert computed.estimated_size(8, trees, snapshot) == Miss(reason="no step 8")
 
 
 def test_an_estimated_size_over_a_missing_fact_is_a_miss(
@@ -647,10 +655,10 @@ def test_an_estimated_size_over_a_missing_fact_is_a_miss(
 ) -> None:
     trees.held[7] = LeafNode(key="unread")
 
-    assert computed.estimated_size(7, CASE, snapshot) == Miss(reason="leaf unread")
+    assert computed.estimated_size(7, trees, snapshot) == Miss(reason="leaf unread")
 
 
 def test_estimated_size_counts_genes(snapshot: Snapshot, trees: Trees) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 
-    assert computed.estimated_size(7, CASE, snapshot) == 3
+    assert computed.estimated_size(7, trees, snapshot) == 3
