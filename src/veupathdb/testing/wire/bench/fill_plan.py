@@ -23,6 +23,7 @@ from veupathdb.testing.wire.bench.search_catalog import SearchCatalog
 from veupathdb.testing.wire.bench.tree import ThresholdColumn
 from veupathdb.testing.wire.bench.wdk_bodies import (
     ALIAS_TABLE,
+    GENE_RESULT,
     LEFT_INPUT,
     ORTHOLOGS,
     RECORD_CLASS,
@@ -400,7 +401,7 @@ class _Template:
 
 
 def _orthologs(organism: str, syntenic: str) -> dict[str, str]:
-    return {"gene_result": "", "organism": _organism(organism), "isSyntenic": syntenic}
+    return {GENE_RESULT: "", "organism": _organism(organism), "isSyntenic": syntenic}
 
 
 def _emit(template: _Template, node: PlannedNode) -> JSONObject:

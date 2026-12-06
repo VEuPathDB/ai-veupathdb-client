@@ -49,7 +49,7 @@ class _Wdk(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, extra="ignore", frozen=True)
 
 
-class _Sent(BaseModel):
+class Sent(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, extra="forbid", frozen=True)
 
 
@@ -102,7 +102,7 @@ DEFAULT_FILTER = WDKFilterValue(
 )
 
 
-class SentConfig(_Sent):
+class SentConfig(Sent):
     parameters: dict[str, str] = Field(default_factory=dict)
     filters: list[WDKFilterValue] = Field(default_factory=list)
     column_filters: dict[str, JSONValue] = Field(default_factory=dict)
@@ -122,17 +122,18 @@ class SentConfig(_Sent):
         return self
 
 
-class StepCreate(_Wdk):
+class StepCreate(Sent):
     search_name: str
     search_config: SentConfig
+    custom_name: str | None = None
 
 
-class Pagination(_Sent):
+class Pagination(Sent):
     offset: NonNegativeInt
     num_records: NonNegativeInt
 
 
-class ReportConfig(_Sent):
+class ReportConfig(Sent):
     attributes: list[str] = Field(default_factory=list)
     tables: list[str] = Field(default_factory=list)
     sorting: list[JSONValue] = Field(default_factory=list)
@@ -142,7 +143,7 @@ class ReportConfig(_Sent):
         return self.pagination is not None and self.pagination.num_records == 0
 
 
-class ViewFilter(_Sent):
+class ViewFilter(Sent):
     name: str
     value: dict[str, JSONValue] = Field(default_factory=dict)
     disabled: bool = False
@@ -151,7 +152,7 @@ class ViewFilter(_Sent):
 _REPRESENTATIVE = "representativeTranscriptOnly"
 
 
-class ReportRequest(_Sent):
+class ReportRequest(Sent):
     report_config: ReportConfig
     view_filters: list[ViewFilter] = Field(default_factory=list)
 

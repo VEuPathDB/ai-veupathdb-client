@@ -5,8 +5,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
-from pydantic.alias_generators import to_camel
+from pydantic import BaseModel, ValidationError
 
 from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.bench.answer.account import (
@@ -50,7 +49,9 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     RIGHT_INPUT,
     BooleanParameters,
     OrthologParameters,
+    Sent,
     SentConfig,
+    StepCreate,
     search_kind,
 )
 from veupathdb.testing.wire.models import Exchange
@@ -63,17 +64,7 @@ _DUPLICATED = "/users/{u}/strategies/{id}/duplicated-step-tree"
 _DATASETS = "/users/{u}/datasets"
 
 
-class _Sent(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, extra="forbid", frozen=True)
-
-
-class _StepCreate(_Sent):
-    search_name: str
-    search_config: SentConfig
-    custom_name: str | None = None
-
-
-class _StrategyCreate(_Sent):
+class _StrategyCreate(Sent):
     name: str
     description: str = ""
     is_saved: Literal[False] = False
@@ -81,25 +72,25 @@ class _StrategyCreate(_Sent):
     step_tree: WDKStepTree
 
 
-class _TreeWrite(_Sent):
+class _TreeWrite(Sent):
     step_tree: WDKStepTree
 
 
-class _StrategyPatch(_Sent):
+class _StrategyPatch(Sent):
     name: str | None = None
     description: str | None = None
     is_saved: bool | None = None
 
 
-class _Duplicate(_Sent):
+class _Duplicate(Sent):
     pass
 
 
-class _IdList(_Sent):
+class _IdList(Sent):
     ids: list[str]
 
 
-class _DatasetCreate(_Sent):
+class _DatasetCreate(Sent):
     source_type: Literal["idList"]
     source_content: _IdList
 
@@ -232,7 +223,7 @@ def _replayed_refusal(
 
 
 def _create_step(call: _Call) -> Answered | Miss:
-    sent = _parsed(_StepCreate, call)
+    sent = _parsed(StepCreate, call)
     if isinstance(sent, Miss):
         return sent
     scoped = account_search(sent.search_name)

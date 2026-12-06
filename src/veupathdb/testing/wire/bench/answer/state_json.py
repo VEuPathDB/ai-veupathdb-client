@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.bench.answer import computed
@@ -56,12 +56,17 @@ _FRACTION = re.compile(r"\.(\d+)$")
 _MILLISECONDS = 3
 
 
-def stamped(body: JSONObject, field: str, tick: int) -> str:
-    match body.get(field):
-        case str() as held:
-            found = _FRACTION.search(held)
-        case _:
-            found = None
+class _Stamps(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    created: str | None = Field(default=None, alias=_CREATED)
+    last_run: str | None = Field(default=None, alias=_LAST_RUN)
+    last_modified: str | None = Field(default=None, alias=_LAST_MODIFIED)
+    last_viewed: str | None = Field(default=None, alias=_LAST_VIEWED)
+
+
+def _stamped(recorded: str | None, tick: int) -> str:
+    found = None if recorded is None else _FRACTION.search(recorded)
     digits = _MILLISECONDS if found is None else len(found.group(1))
     at = _EPOCH + timedelta(seconds=tick)
     return f"{at:%Y-%m-%dT%H:%M:%S}.{at.microsecond:06d}"[: 20 + digits]
@@ -193,10 +198,11 @@ def step_json(
     parameters: JSONObject = dict(read)
     body = template.json_object()
     body.pop(_DESCRIPTION, None)
+    stamps = _Stamps.model_validate(body)
     body.update(
         {
-            _CREATED: stamped(body, _CREATED, step.created),
-            _LAST_RUN: stamped(body, _LAST_RUN, step.created),
+            _CREATED: _stamped(stamps.created, step.created),
+            _LAST_RUN: _stamped(stamps.last_run, step.created),
             "id": step.id,
             "ownerId": FAKE_USER_ID,
             "searchName": step.search,
@@ -253,11 +259,12 @@ def _summary(
     first = definition(_first(strategy.root, case), snapshot)
     if isinstance(first, Miss):
         return first
+    stamps = _Stamps.model_validate(body)
     body.update(
         {
-            _CREATED: stamped(body, _CREATED, strategy.created),
-            _LAST_MODIFIED: stamped(body, _LAST_MODIFIED, strategy.modified),
-            _LAST_VIEWED: stamped(body, _LAST_VIEWED, strategy.modified),
+            _CREATED: _stamped(stamps.created, strategy.created),
+            _LAST_MODIFIED: _stamped(stamps.last_modified, strategy.modified),
+            _LAST_VIEWED: _stamped(stamps.last_viewed, strategy.modified),
             _RELEASE: str(snapshot.manifest.build),
             "strategyId": strategy.id,
             "name": strategy.name,
