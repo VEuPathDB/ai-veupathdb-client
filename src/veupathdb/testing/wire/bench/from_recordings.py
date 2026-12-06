@@ -368,18 +368,11 @@ def _put_universe(facts: FactStore, request: SearchTabularRequest, body: bytes) 
     organisms = TaxonParameters.model_validate(
         request.search_config.parameters
     ).organism
-    for values in request.report_config.rows(body, UNIVERSE_COLUMNS):
-        row = UniverseRow.model_validate(values)
-        if row.organism not in organisms:
-            message = f"a universe of {organisms} holds a transcript of {row.organism}"
-            raise ValueError(message)
-        i = facts.index.add(row.record())
-        facts.put_organism(i, row.organism)
-        for name, value in values.items():
-            if name not in UNIVERSE_COLUMNS:
-                facts.put_attribute(i, name, value)
-    for organism in organisms:
-        facts.put_universe(organism)
+    records = [
+        UniverseRow.model_validate(values).universe_record(values)
+        for values in request.report_config.rows(body, UNIVERSE_COLUMNS)
+    ]
+    facts.put_universe(organisms, records)
 
 
 def _put_pair(

@@ -369,3 +369,15 @@ def test_a_tree_over_read_universes_and_a_read_pair_reproduces(
             detail="2 transcripts",
         ),
     ]
+
+
+def test_a_universe_read_twice_with_another_value_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PF], PF_ROWS)
+    _universe(wire, [PF], [*PF_ROWS[:2], [*PF_ROWS[2][:4], "1", "N/A"]])
+    wire.cassette()
+
+    with pytest.raises(ValueError, match=r"tm_count of PF3D7_0000002\.1"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")

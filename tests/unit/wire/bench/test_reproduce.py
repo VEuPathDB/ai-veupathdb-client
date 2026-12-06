@@ -19,7 +19,12 @@ from tests.unit.wire.bench._wire import (
 )
 
 from veupathdb.testing.wire import WireStore
-from veupathdb.testing.wire.bench.facts import FactStore, OrthologRead, Relation
+from veupathdb.testing.wire.bench.facts import (
+    FactStore,
+    OrthologRead,
+    Relation,
+    UniverseRecord,
+)
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import RecordId
@@ -364,15 +369,21 @@ def test_a_threshold_leaf_reproduces_from_stored_columns(
     facts_from_wire(store, PLASMO, out)
 
     with FactStore.open(out) as facts:
-        for gene, tm in (("PF3D7_0000000", "1"), ("PF3D7_0000002", None)):
-            i = facts.index.add(
-                RecordId(gene=gene, transcript=f"{gene}.1", project="PlasmoDB")
-            )
-            facts.put_attribute(i, "tm_count", tm)
-        for i in range(3):
-            facts.put_organism(i, "Plasmodium falciparum 3D7")
-        facts.put_attribute(0, "tm_count", "3")
-        facts.put_universe("Plasmodium falciparum 3D7")
+        facts.put_universe(
+            ["Plasmodium falciparum 3D7"],
+            [
+                UniverseRecord(
+                    id=RecordId(gene=gene, transcript=f"{gene}.1", project="PlasmoDB"),
+                    organism="Plasmodium falciparum 3D7",
+                    attributes={"tm_count": tm},
+                )
+                for gene, tm in (
+                    ("PF3D7_0000001", "3"),
+                    ("PF3D7_0000000", "1"),
+                    ("PF3D7_0000002", None),
+                )
+            ],
+        )
         assert reproduce(store, PLASMO, facts) == [
             _verdict(2, "leaf_count", "equal", "transcripts 1, genes 1"),
             _verdict(2, "step_ids", "equal", "1 transcripts"),

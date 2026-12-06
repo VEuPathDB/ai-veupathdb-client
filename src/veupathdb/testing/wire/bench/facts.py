@@ -79,6 +79,22 @@ class OrthologRead(BaseModel, frozen=True):
     def key(self) -> tuple[str, str, bool]:
         return self.source, self.target, self.syntenic
 
+    def name(self) -> str:
+        syntenic = "yes" if self.syntenic else "no"
+        return f"{self.source} -> {self.target} syntenic={syntenic}"
+
+
+class UniverseRecord(BaseModel, frozen=True):
+    id: RecordId
+    organism: str
+    attributes: dict[str, str | None] = Field(default_factory=dict)
+
+
+def _agree(fact: str, what: str, held: object, read: object) -> None:
+    if held != read:
+        message = f"{fact} has two reads with other {what}"
+        raise ValueError(message)
+
 
 class Relation(BaseModel, frozen=True):
     gene: str = Field(min_length=1)
@@ -197,19 +213,12 @@ class FactStore:
         held = self.leaf(key)
         if held is None:
             return False
-        if held.counts != leaf.counts:
-            message = f"leaf {key} has counts {held.counts} and {leaf.counts}"
-            raise ValueError(message)
-        if held.bits is not None and leaf.bits is not None and held.bits != leaf.bits:
-            message = f"leaf {key} has two whole reads with other records"
-            raise ValueError(message)
-        if (
-            held.order is not None
-            and leaf.order is not None
-            and held.order != leaf.order
-        ):
-            message = f"leaf {key} has two whole reads in another order"
-            raise ValueError(message)
+        fact = f"leaf {key}"
+        _agree(fact, "counts", held.counts, leaf.counts)
+        if held.bits is not None and leaf.bits is not None:
+            _agree(fact, "records", held.bits, leaf.bits)
+        if held.order is not None and leaf.order is not None:
+            _agree(fact, "order", held.order, leaf.order)
         return held.detail() > leaf.detail()
 
     def put_leaf(self, key: str, leaf: Leaf) -> None:
@@ -290,17 +299,25 @@ class FactStore:
     def put_relations(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
         self._check_targets(read, relations)
         key = read.key()
+        if self._read_marked(read):
+            held = self._db.execute(
+                "SELECT gene, target FROM relations"
+                " WHERE source = ? AND target_organism = ? AND syntenic = ?",
+                key,
+            ).fetchall()
+            _agree(
+                f"ortholog read {read.name()}",
+                "rows",
+                {(str(row[0]), int(row[1])) for row in held},
+                {(relation.gene, relation.target) for relation in relations},
+            )
+            return
         if not self._db.in_transaction:
             self._db.execute("BEGIN")
         self._db.execute("SAVEPOINT relations")
         try:
             self._db.execute(
-                "DELETE FROM relations"
-                " WHERE source = ? AND target_organism = ? AND syntenic = ?",
-                key,
-            )
-            self._db.execute(
-                "INSERT OR IGNORE INTO ortholog_reads (source, target, syntenic)"
+                "INSERT INTO ortholog_reads (source, target, syntenic)"
                 " VALUES (?, ?, ?)",
                 key,
             )
@@ -316,14 +333,17 @@ class FactStore:
         finally:
             self._db.execute("RELEASE relations")
 
-    def relation(self, read: OrthologRead, gene: str) -> list[int] | None:
-        key = read.key()
+    def _read_marked(self, read: OrthologRead) -> bool:
         marker = self._db.execute(
             "SELECT 1 FROM ortholog_reads"
             " WHERE source = ? AND target = ? AND syntenic = ?",
-            key,
+            read.key(),
         ).fetchone()
-        if marker is None:
+        return marker is not None
+
+    def relation(self, read: OrthologRead, gene: str) -> list[int] | None:
+        key = read.key()
+        if not self._read_marked(read):
             return None
         rows = self._db.execute(
             "SELECT target FROM relations WHERE source = ? AND target_organism = ?"
@@ -332,9 +352,50 @@ class FactStore:
         ).fetchall()
         return [int(row[0]) for row in rows]
 
-    def put_universe(self, organism: str) -> None:
-        self._db.execute(
-            "INSERT OR IGNORE INTO universes (organism) VALUES (?)", (organism,)
+    def _check_universe(
+        self, organisms: Sequence[str], records: Sequence[UniverseRecord]
+    ) -> None:
+        for record in records:
+            if record.organism not in organisms:
+                message = (
+                    f"a universe of {list(organisms)} holds transcript"
+                    f" {record.id.transcript} of {record.organism}"
+                )
+                raise ValueError(message)
+        for organism in organisms:
+            fact = f"universe of {organism}"
+            read = {r.id.transcript for r in records if r.organism == organism}
+            held = {
+                self.index.record(i).transcript
+                for i in self._by_organism.get(organism, ())
+            }
+            if self.universe_read(organism):
+                _agree(fact, "transcripts", held, read)
+            elif held - read:
+                message = f"{fact} lacks held transcripts {sorted(held - read)}"
+                raise ValueError(message)
+        for record in records:
+            i = self.index.index_of(record.id.transcript)
+            if i is None:
+                continue
+            for name, value in record.attributes.items():
+                stored = self.attribute(i, name)
+                if not isinstance(stored, Missing):
+                    what = f"{name} of {record.id.transcript}"
+                    _agree(f"universe of {record.organism}", what, stored, value)
+
+    def put_universe(
+        self, organisms: Sequence[str], records: Sequence[UniverseRecord]
+    ) -> None:
+        self._check_universe(organisms, records)
+        for record in records:
+            i = self.index.add(record.id)
+            self.put_organism(i, record.organism)
+            for name, value in record.attributes.items():
+                self.put_attribute(i, name, value)
+        self._db.executemany(
+            "INSERT OR IGNORE INTO universes (organism) VALUES (?)",
+            [(organism,) for organism in organisms],
         )
 
     def universe_read(self, organism: str) -> bool:

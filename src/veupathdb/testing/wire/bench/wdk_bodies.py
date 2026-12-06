@@ -16,6 +16,7 @@ from pydantic.alias_generators import to_camel
 
 from veupathdb.domain import WDKRecordIdPart
 from veupathdb.json_types import JSONValue
+from veupathdb.testing.wire.bench.facts import UniverseRecord
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import Op, ThresholdNode
 from veupathdb.wdk import WDKFilterValue, WDKStepTree
@@ -168,6 +169,17 @@ class _TabularRecord(_Plain):
 
 class UniverseRow(_TabularRecord):
     organism: str
+
+    def universe_record(self, values: dict[str, str | None]) -> UniverseRecord:
+        return UniverseRecord(
+            id=self.record(),
+            organism=self.organism,
+            attributes={
+                name: value
+                for name, value in values.items()
+                if name not in UniverseRow.model_fields
+            },
+        )
 
 
 class PairRow(_TabularRecord):

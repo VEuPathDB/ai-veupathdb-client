@@ -13,6 +13,7 @@ from veupathdb.testing.wire.bench.facts import (
     Missing,
     OrthologRead,
     Relation,
+    UniverseRecord,
 )
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import (
@@ -386,6 +387,12 @@ def _threshold(
     )
 
 
+def _index(store: FactStore, transcript: str) -> int:
+    i = store.index.index_of(transcript)
+    assert i is not None
+    return i
+
+
 def _universe(store: FactStore) -> dict[str, int]:
     rows = [
         ("G1", "G1.1", "0", "1", "3"),
@@ -394,17 +401,24 @@ def _universe(store: FactStore) -> dict[str, int]:
         ("G3", "G3.1", None, None, None),
         ("G4", "G4.1", "6", "4", "4"),
     ]
-    at: dict[str, int] = {}
-    for gene, transcript, tm, exons, gene_exons in rows:
-        (i,) = _placed(store, _TOXO, (gene, transcript))
-        store.put_attribute(i, "tm_count", tm)
-        store.put_attribute(i, "exon_count", exons)
-        store.put_attribute(i, "gene_exon_count", gene_exons)
-        at[transcript] = i
-    (h,) = _placed(store, _HAMMONDIA, ("H1", "H1.1"))
-    store.put_attribute(h, "tm_count", "3")
-    at["H1.1"] = h
-    store.put_universe(_TOXO)
+    store.put_universe(
+        [_TOXO],
+        [
+            UniverseRecord(
+                id=RecordId(gene=gene, transcript=transcript, project="ToxoDB"),
+                organism=_TOXO,
+                attributes={
+                    "tm_count": tm,
+                    "exon_count": exons,
+                    "gene_exon_count": gene_exons,
+                },
+            )
+            for gene, transcript, tm, exons, gene_exons in rows
+        ],
+    )
+    at = {transcript: _index(store, transcript) for _, transcript, *_ in rows}
+    (at["H1.1"],) = _placed(store, _HAMMONDIA, ("H1", "H1.1"))
+    store.put_attribute(at["H1.1"], "tm_count", "3")
     return at
 
 
