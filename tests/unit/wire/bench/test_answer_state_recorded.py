@@ -4,7 +4,6 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from tests.unit.wire.bench._shapes import field_shape
 
 from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire import FAKE_USER_ID, WireStore
@@ -16,6 +15,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     Miss,
 )
 from veupathdb.testing.wire.bench.inventory import class_of, shape_of
+from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.idmap import IdMap
 from veupathdb.testing.wire.models import Cassette, Exchange

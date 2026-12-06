@@ -15,7 +15,8 @@ from pydantic import SecretStr
 
 from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
-from veupathdb.testing.wire.bench.answer.addon import AnswerAddon
+from veupathdb.testing.wire.bench.answer.addon import SLOW_COUNT_SECONDS, AnswerAddon
+from veupathdb.testing.wire.bench.conform import conform
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import (
     Account,
@@ -50,6 +51,14 @@ _CATALOG = Path("catalogs") / "plasmodb.json.gz"
 _COUNTER = Path.home() / ".cache" / "veupathdb-wire" / "fill-budget.json"
 
 
+def _conform_parser(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    conforming = commands.add_parser("conform")
+    conforming.add_argument("--snapshot", type=Path, required=True)
+    conforming.add_argument("--wire", type=Path, required=True)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m veupathdb.testing.wire")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -59,6 +68,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     serving.add_argument("--wire", type=Path, default=None)
     serving.add_argument("--snapshot", type=Path, default=None)
+    serving.add_argument("--slow-count-seconds", type=float, default=SLOW_COUNT_SECONDS)
     serving.add_argument("--sites", type=Path, required=True)
     serving.add_argument("--host", required=True)
     serving.add_argument("--port", type=int, default=8080)
@@ -77,6 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     reproducing = commands.add_parser("bench-reproduce")
     reproducing.add_argument("--wire", type=Path, required=True)
     reproducing.add_argument("--site", required=True)
+    _conform_parser(commands)
     checking = commands.add_parser("bench-pilot-check")
     checking.add_argument("--wire", type=Path, required=True)
     checking.add_argument("--plan", type=Path, required=True)
@@ -140,6 +151,14 @@ def _snapshot(args: argparse.Namespace) -> None:
     )
 
 
+def _conform(args: argparse.Namespace) -> int:
+    with Snapshot(args.snapshot) as snapshot:
+        report = conform(snapshot, WireStore(args.wire))
+    for line in report.lines():
+        sys.stdout.write(f"{line}\n")
+    return 1 if report.differs() else 0
+
+
 def _reproduce(wire: Path, site: str) -> int:
     store = WireStore(wire)
     with _facts(store, site, None) as facts:
@@ -162,6 +181,8 @@ def _pilot_check(args: argparse.Namespace) -> int:
 def _checked(args: argparse.Namespace) -> int:
     if args.command == "bench-pilot-check":
         return _pilot_check(args)
+    if args.command == "conform":
+        return _conform(args)
     return _reproduce(args.wire, args.site)
 
 
@@ -253,7 +274,15 @@ def _serving(args: argparse.Namespace) -> None:
             message = "serve --mode answer needs --snapshot"
             raise SystemExit(message)
         with Snapshot(args.snapshot) as snapshot:
-            _serve(args, AnswerAddon(snapshot, hosts, oauth_url=args.oauth_url))
+            _serve(
+                args,
+                AnswerAddon(
+                    snapshot,
+                    hosts,
+                    oauth_url=args.oauth_url,
+                    slow_count_seconds=args.slow_count_seconds,
+                ),
+            )
         return
     if args.wire is None:
         message = f"serve --mode {args.mode} needs --wire"
@@ -287,7 +316,7 @@ def main(argv: list[str] | None = None) -> None:
             _plan(args)
         case "bench-snapshot":
             _snapshot(args)
-        case "bench-reproduce" | "bench-pilot-check":
+        case "bench-reproduce" | "bench-pilot-check" | "conform":
             code = _checked(args)
             if code:
                 raise SystemExit(code)

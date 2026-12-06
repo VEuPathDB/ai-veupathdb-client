@@ -662,3 +662,16 @@ def test_estimated_size_counts_genes(snapshot: Snapshot, trees: Trees) -> None:
     trees.held[7] = _lengths(snapshot, lengths=False)
 
     assert computed.estimated_size(7, trees, snapshot) == 3
+
+
+def test_an_answer_carries_its_slowest_leafs_latency(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+    body: JSONObject = {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}}
+
+    answered = computed.answer(_stepped(7, body), trees, snapshot)
+
+    assert type(answered) is Answered
+    assert answered.latency_ms == 40.0

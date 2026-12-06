@@ -53,6 +53,7 @@ class Answered(BaseModel):
     body: bytes
     content_type: str = ""
     set_cookies: tuple[str, ...] = ()
+    latency_ms: float = 0.0
 
 
 class Miss(BaseModel):

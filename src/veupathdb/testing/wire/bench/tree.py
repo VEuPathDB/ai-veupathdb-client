@@ -53,5 +53,18 @@ Node = Annotated[
     Field(discriminator="kind"),
 ]
 
+
+def leaf_keys(node: Node) -> list[str]:
+    match node:
+        case LeafNode(key=key):
+            return [key]
+        case CombineNode(left=left, right=right):
+            return [*leaf_keys(left), *leaf_keys(right)]
+        case OrthologNode(input=source):
+            return leaf_keys(source)
+        case ThresholdNode():
+            return []
+
+
 CombineNode.model_rebuild()
 OrthologNode.model_rebuild()

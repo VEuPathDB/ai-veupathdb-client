@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -28,6 +29,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     Miss,
 )
 from veupathdb.testing.wire.bench.answer.route import FAMILIES, family_of
+from veupathdb.testing.wire.bench.fill import Clock, SystemClock
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.models import Exchange
 from veupathdb.testing.wire.signing import SigningKey, TokenClaims, token_claims
@@ -37,6 +39,8 @@ logger = logging.getLogger(__name__)
 CONTROL = "/__bench/"
 _HALTED = "halted"
 _OUTSIDE = "host outside the snapshot"
+SLOW_COUNT_SECONDS = 10.0
+_OVER_THE_THRESHOLD = 0.5
 
 
 class BenchMiss(BaseModel):
@@ -106,9 +110,22 @@ def _refusal(miss: BenchMiss) -> http.Response:
     )
 
 
-def _answered(answered: Answered) -> http.Response:
-    return recorded_response(
-        answered.status, answered.body, answered.content_type, answered.set_cookies
+@dataclass(frozen=True)
+class Responded:
+    response: http.Response
+    wait_seconds: float = 0.0
+
+
+def _answered(answered: Answered, slow_count_seconds: float) -> Responded:
+    slow = answered.latency_ms >= slow_count_seconds * 1000
+    return Responded(
+        recorded_response(
+            answered.status,
+            answered.body,
+            answered.content_type,
+            answered.set_cookies,
+        ),
+        slow_count_seconds + _OVER_THE_THRESHOLD if slow else 0.0,
     )
 
 
@@ -121,8 +138,13 @@ class AnswerAddon:
         hosts: frozenset[str],
         *,
         oauth_url: str = DEFAULT_OAUTH_URL,
+        slow_count_seconds: float = SLOW_COUNT_SECONDS,
+        clock: Clock | None = None,
     ) -> None:
         self.snapshot = snapshot
+        self.slow_count_seconds = slow_count_seconds
+        self.clock = clock or SystemClock()
+        self._waits: dict[str, float] = {}
         self.hosts = hosts
         self.oauth_host = urlsplit(oauth_url).hostname or ""
         self.key = SigningKey.generate()
@@ -130,15 +152,23 @@ class AnswerAddon:
         self._caseless: list[BenchMiss] = []
 
     def request(self, flow: http.HTTPFlow) -> None:
-        request = flow.request
+        responded = self.respond(flow.request)
+        flow.response = responded.response
+        if responded.wait_seconds:
+            self._waits[flow.id] = responded.wait_seconds
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        wait = self._waits.pop(flow.id, 0.0)
+        if wait:
+            await self.clock.sleep(wait)
+
+    def respond(self, request: http.Request) -> Responded:
         allowed = request.pretty_host in self.hosts | {self.oauth_host}
         if request.path.startswith(CONTROL) and not allowed:
-            flow.response = self._control(request)
-            return
+            return Responded(self._control(request))
         if not allowed:
-            flow.response = self._caseless_miss(_request(request), None, None, "host")
-            return
-        flow.response = self._answer(request)
+            return self._caseless_miss(_request(request), None, None, "host")
+        return self._answer(request)
 
     def _control(self, request: http.Request) -> http.Response:
         route = (request.method, urlsplit(request.path).path)
@@ -214,7 +244,7 @@ class AnswerAddon:
         case: str | None,
         family: FamilyName | None,
         reason: str,
-    ) -> http.Response:
+    ) -> Responded:
         miss = self._miss(request, case, family, reason)
         self._caseless.append(miss)
         if case is None:
@@ -225,19 +255,19 @@ class AnswerAddon:
                         update={"case": open_case.state.case, "reason": unattributed}
                     )
                 )
-        return _refusal(miss)
+        return Responded(_refusal(miss))
 
-    def _answer(self, flow_request: http.Request) -> http.Response:
+    def _answer(self, flow_request: http.Request) -> Responded:
         request = _request(flow_request)
         if request.host == self.oauth_host and request.path.endswith("/jwks"):
-            return json_response(200, self.key.jwks())
+            return Responded(json_response(200, self.key.jwks()))
         token = request_token(flow_request)
         claims = token_claims(token) if token else None
         if claims is None or (claims.is_guest and claims.bench_case is None):
             return self._without_case(request)
         return self._claimed(request, claims)
 
-    def _claimed(self, request: AnswerRequest, claims: TokenClaims) -> http.Response:
+    def _claimed(self, request: AnswerRequest, claims: TokenClaims) -> Responded:
         refusal = claims.refusal()
         if refusal is not None:
             return self._caseless_miss(request, None, None, refusal)
@@ -250,7 +280,7 @@ class AnswerAddon:
             )
         return self._in_case(request, case)
 
-    def _without_case(self, request: AnswerRequest) -> http.Response:
+    def _without_case(self, request: AnswerRequest) -> Responded:
         if request.host != self.snapshot.manifest.host:
             return self._caseless_miss(request, None, None, _OUTSIDE)
         family = family_of(request)
@@ -261,27 +291,27 @@ class AnswerAddon:
         answered = FAMILIES["keyed"](request, CaseState(""), self.snapshot)
         if isinstance(answered, Miss):
             return self._caseless_miss(request, None, family, answered.reason)
-        return _answered(answered)
+        return _answered(answered, self.slow_count_seconds)
 
-    def _in_case(self, request: AnswerRequest, case: _Case) -> http.Response:
+    def _in_case(self, request: AnswerRequest, case: _Case) -> Responded:
         name = case.state.case
         family = family_of(request)
         if case.misses:
             case.halted += 1
-            return _refusal(self._miss(request, name, family, _HALTED))
+            return Responded(_refusal(self._miss(request, name, family, _HALTED)))
         if request.host != self.snapshot.manifest.host:
             return self._halt(case, self._miss(request, name, None, _OUTSIDE))
         if is_current_user(request.method, request.path):
-            return json_response(200, current_user(cassette_email(name)))
+            return Responded(json_response(200, current_user(cassette_email(name))))
         if family is None:
             return self._halt(case, self._miss(request, name, None, "unknown shape"))
         answered = FAMILIES[family](request, case.state, self.snapshot)
         if isinstance(answered, Miss):
             return self._halt(case, self._miss(request, name, family, answered.reason))
         case.answered[family] += 1
-        return _answered(answered)
+        return _answered(answered, self.slow_count_seconds)
 
     @staticmethod
-    def _halt(case: _Case, miss: BenchMiss) -> http.Response:
+    def _halt(case: _Case, miss: BenchMiss) -> Responded:
         case.misses.append(miss)
-        return _refusal(miss)
+        return Responded(_refusal(miss))

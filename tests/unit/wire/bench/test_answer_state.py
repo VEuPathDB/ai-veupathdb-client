@@ -3,7 +3,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from tests.unit.wire.bench._shapes import field_shape
 from tests.unit.wire.bench._wire import PLASMO, SERVICE, USER, Recorder
 
 from veupathdb.json_types import JSONObject, JSONValue
@@ -19,6 +18,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     Miss,
 )
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
+from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode
 
