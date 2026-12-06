@@ -81,6 +81,9 @@ class Leaf(BaseModel):
     order: list[int] | None
     ms: float
 
+    def detail(self) -> tuple[bool, bool]:
+        return self.bits is not None, self.order is not None
+
 
 class _LeafRow(BaseModel, frozen=True):
     search: str
@@ -152,7 +155,47 @@ class FactStore:
             (i, record.gene, record.transcript, record.project),
         )
 
+    def _check_leaf(self, key: str, leaf: Leaf) -> None:
+        if leaf.bits is None:
+            if leaf.order is not None:
+                message = f"leaf {key} has a record order but no records"
+                raise ValueError(message)
+            return
+        counted = self.index.counts(leaf.bits)
+        if counted != leaf.counts:
+            message = f"leaf {key} has counts {leaf.counts} and records {counted}"
+            raise ValueError(message)
+        if leaf.order is not None and (
+            len(leaf.order) != len(leaf.bits) or FrozenBitMap(leaf.order) != leaf.bits
+        ):
+            message = (
+                f"leaf {key} has an order that is not a permutation of its records"
+            )
+            raise ValueError(message)
+
+    def _kept(self, key: str, leaf: Leaf) -> bool:
+        held = self.leaf(key)
+        if held is None:
+            return False
+        if held.counts != leaf.counts:
+            message = f"leaf {key} has counts {held.counts} and {leaf.counts}"
+            raise ValueError(message)
+        if held.bits is not None and leaf.bits is not None and held.bits != leaf.bits:
+            message = f"leaf {key} has two whole reads with other records"
+            raise ValueError(message)
+        if (
+            held.order is not None
+            and leaf.order is not None
+            and held.order != leaf.order
+        ):
+            message = f"leaf {key} has two whole reads in another order"
+            raise ValueError(message)
+        return held.detail() > leaf.detail()
+
     def put_leaf(self, key: str, leaf: Leaf) -> None:
+        self._check_leaf(key, leaf)
+        if self._kept(key, leaf):
+            return
         self._db.execute(
             "INSERT OR REPLACE INTO leaves (key, search, parameters, status, total,"
             " display, bits, record_order, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

@@ -103,7 +103,7 @@ def _verdict(
     )
 
 
-def test_a_leaf_whose_ids_disagree_with_its_recorded_count_differs(
+def test_a_whole_read_whose_ids_disagree_with_its_count_is_refused(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
@@ -112,14 +112,8 @@ def test_a_leaf_whose_ids_disagree_with_its_recorded_count_differs(
     _read(wire, 7, transcripts(1, 1), 2, 2)
     wire.cassette()
 
-    assert _verdicts(tmp_path, store) == [
-        _verdict(
-            2,
-            "leaf_count",
-            "differs",
-            "recorded transcripts 2, genes 2; evaluated transcripts 2, genes 1",
-        )
-    ]
+    with pytest.raises(ValueError, match="records total=2 display=1"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
 
 
 def test_a_combine_of_two_whole_leaves_reproduces(

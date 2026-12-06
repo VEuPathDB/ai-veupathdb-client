@@ -240,24 +240,6 @@ class _Steps:
         )
 
 
-def _detail(leaf: Leaf) -> tuple[bool, bool]:
-    return leaf.bits is not None, leaf.order is not None
-
-
-def _put_leaf(facts: FactStore, key: str, leaf: Leaf) -> None:
-    held = facts.leaf(key)
-    if held is not None:
-        if held.counts != leaf.counts:
-            message = f"leaf {key} has counts {held.counts} and {leaf.counts}"
-            raise ValueError(message)
-        if held.bits is not None and leaf.bits is not None and held.bits != leaf.bits:
-            message = f"leaf {key} has two whole reads with other records"
-            raise ValueError(message)
-        if _detail(held) > _detail(leaf):
-            return
-    facts.put_leaf(key, leaf)
-
-
 def _read(
     facts: FactStore,
     call: _Call | None,
@@ -278,7 +260,7 @@ def _read(
         order=order if whole and not request.report_config.sorting else None,
         ms=exchange.ms,
     )
-    _put_leaf(facts, call.key(), leaf)
+    facts.put_leaf(call.key(), leaf)
 
 
 def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> bool:

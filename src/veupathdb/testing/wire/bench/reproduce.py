@@ -122,8 +122,6 @@ def _answer(tree: Node, facts: FactStore) -> Answer | Missing:
     match tree, answer:
         case LeafNode(key=key), Answer(bits=None):
             return Missing(what=f"ids of leaf {key}")
-        case LeafNode(), Answer(bits=bits, order=order) if bits is not None:
-            return Answer(bits=bits, counts=facts.index.counts(bits), order=order)
         case _:
             return answer
 

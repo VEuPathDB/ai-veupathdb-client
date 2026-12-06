@@ -254,8 +254,8 @@ def test_relations_of_a_gene_serve_any_of_its_transcripts(store: FactStore) -> N
 def test_orthologs_of_an_unread_gene_are_a_miss(store: FactStore) -> None:
     _seed_orthologs(store)
     (g3,) = _add(store, ("G3", "G3.1"))
-    _put_leaf(store, "input", [0, 2, g3])
-    answer = evaluate(_orthologs(False, frozenset({_TOXO})), store)
+    _put_leaf(store, "wider", [0, 2, g3])
+    answer = evaluate(_orthologs(False, frozenset({_TOXO}), "wider"), store)
     assert answer == Missing(what="orthologs of gene G3")
 
 

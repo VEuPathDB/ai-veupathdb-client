@@ -17,16 +17,28 @@ def _to(gene: str, syntenic: bool) -> Relation:
     return Relation(target_gene=gene, organism="T", syntenic=syntenic)
 
 
-def _leaf(bits: FrozenBitMap | None, order: list[int] | None) -> Leaf:
+THREE_TWO = Counts(total=3, display=2)
+
+
+def _leaf(
+    bits: FrozenBitMap | None,
+    order: list[int] | None,
+    counts: Counts = THREE_TWO,
+) -> Leaf:
     return Leaf(
         search="GenesByTaxon",
         parameters={"organism": '["Plasmodium falciparum 3D7"]'},
         status=200,
-        counts=Counts(total=3, display=2),
+        counts=counts,
         bits=bits,
         order=order,
         ms=412.5,
     )
+
+
+def _indexed(store: FactStore) -> None:
+    for gene, transcript in (("G1", "G1.1"), ("G1", "G1.2"), ("G2", "G2.1")):
+        store.index.add(_record(gene, transcript))
 
 
 def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
@@ -85,7 +97,7 @@ def test_a_count_only_leaf_keeps_no_bits(tmp_path: Path) -> None:
 def test_an_empty_leaf_keeps_an_empty_bitmap(tmp_path: Path) -> None:
     path = tmp_path / "facts.sqlite"
     with FactStore.open(path) as store:
-        store.put_leaf("leaf-1", _leaf(FrozenBitMap(), []))
+        store.put_leaf("leaf-1", _leaf(FrozenBitMap(), [], Counts(total=0, display=0)))
     with FactStore.open(path) as reopened:
         stored = reopened.leaf("leaf-1")
         assert stored is not None
@@ -171,3 +183,75 @@ def test_a_relation_write_that_fails_midway_stores_none(tmp_path: Path) -> None:
 def test_a_relation_target_gene_cannot_be_empty() -> None:
     with pytest.raises(ValidationError):
         Relation(target_gene="", organism="T", syntenic=False)
+
+
+ALL = FrozenBitMap([0, 1, 2])
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        _leaf(ALL, None, Counts(total=3, display=3)),
+        _leaf(ALL, None, Counts(total=2, display=2)),
+        _leaf(ALL, [0, 1]),
+        _leaf(ALL, [0, 1, 1, 2]),
+        _leaf(ALL, [0, 1, 1]),
+        _leaf(None, [0, 1, 2]),
+    ],
+)
+def test_a_leaf_whose_counts_or_order_disagree_with_its_bits_is_refused(
+    tmp_path: Path, leaf: Leaf
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        _indexed(store)
+        with pytest.raises(ValueError, match="leaf-1"):
+            store.put_leaf("leaf-1", leaf)
+        assert store.leaf("leaf-1") is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "kept"),
+    [
+        (_leaf(ALL, [2, 0, 1]), _leaf(None, None), _leaf(ALL, [2, 0, 1])),
+        (_leaf(None, None), _leaf(ALL, None), _leaf(ALL, None)),
+        (_leaf(ALL, None), _leaf(ALL, [1, 2, 0]), _leaf(ALL, [1, 2, 0])),
+        (_leaf(ALL, [1, 2, 0]), _leaf(ALL, None), _leaf(ALL, [1, 2, 0])),
+    ],
+)
+def test_the_fuller_of_two_agreeing_reads_is_kept(
+    tmp_path: Path, first: Leaf, second: Leaf, kept: Leaf
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        _indexed(store)
+        store.put_leaf("leaf-1", first)
+        store.put_leaf("leaf-1", second)
+        assert store.leaf("leaf-1") == kept
+
+
+@pytest.mark.parametrize(
+    ("second", "rival"),
+    [
+        (_leaf(None, None, Counts(total=4, display=2)), "counts"),
+        (_leaf(FrozenBitMap([0, 2]), None, Counts(total=2, display=2)), "counts"),
+        (_leaf(ALL, [0, 1, 2]), "order"),
+    ],
+)
+def test_a_read_that_rivals_the_held_leaf_is_refused(
+    tmp_path: Path, second: Leaf, rival: str
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        _indexed(store)
+        store.index.add(_record("G3", "G3.1"))
+        store.put_leaf("leaf-1", _leaf(ALL, [2, 0, 1]))
+        with pytest.raises(ValueError, match=rival):
+            store.put_leaf("leaf-1", second)
+        assert store.leaf("leaf-1") == _leaf(ALL, [2, 0, 1])
+
+
+def test_two_whole_reads_with_other_records_are_refused(tmp_path: Path) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        _indexed(store)
+        store.index.add(_record("G3", "G3.1"))
+        store.put_leaf("leaf-1", _leaf(ALL, None))
+        with pytest.raises(ValueError, match="records"):
+            store.put_leaf("leaf-1", _leaf(FrozenBitMap([0, 1, 3]), None))
