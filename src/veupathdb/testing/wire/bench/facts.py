@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
@@ -171,6 +172,10 @@ class FactStore:
 
     def commit(self) -> None:
         self._db.commit()
+
+    def digest(self) -> str:
+        dumped = "\n".join(self._db.iterdump())
+        return hashlib.sha256(dumped.encode()).hexdigest()
 
     def close(self) -> None:
         self._db.commit()

@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import tempfile
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict
+
+from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.inventory import class_of
+from veupathdb.testing.wire.models import Cassette, CassetteHeader, Exchange
+from veupathdb.testing.wire.store import WireStore
+
+FACTS = "facts.sqlite"
+KEYED = "keyed"
+MANIFEST = "manifest.json"
+
+
+class SnapshotRefusedError(ValueError):
+    pass
+
+
+class SnapshotInput(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sha: str
+    builds: dict[int, int]
+
+
+class SnapshotManifest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    host: str
+    inputs: list[SnapshotInput]
+    keyed: int
+    superseded: int
+    sha: str
+
+
+class _Answer(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    status: int
+    response: str | None
+    content_type: str
+    set_cookies: tuple[str, ...]
+
+    @classmethod
+    def of(cls, exchange: Exchange) -> _Answer:
+        return cls(
+            status=exchange.status,
+            response=exchange.response,
+            content_type=exchange.content_type,
+            set_cookies=tuple(exchange.set_cookies),
+        )
+
+
+class _Held(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    exchange: Exchange
+    header: CassetteHeader
+    store_root: Path
+
+    def answer(self) -> _Answer:
+        return _Answer.of(self.exchange)
+
+
+class KeyedAnswers:
+    def __init__(self, store: WireStore) -> None:
+        self._store = store
+        cassette = store.read_cassette(KEYED)
+        exchanges = [] if cassette is None else cassette.exchanges
+        self._by_key = {exchange.key(): exchange for exchange in exchanges}
+
+    def __iter__(self) -> Iterator[Exchange]:
+        return iter(self._by_key.values())
+
+    def answer(self, key: str) -> Exchange | None:
+        return self._by_key.get(key)
+
+    def body(self, exchange: Exchange) -> bytes:
+        return (
+            b""
+            if exchange.response is None
+            else self._store.read_body(exchange.response)
+        )
+
+
+def keyed_store(snap: Path) -> KeyedAnswers:
+    return KeyedAnswers(WireStore(snap / KEYED))
+
+
+class Snapshot:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.manifest = SnapshotManifest.model_validate_json(
+            (root / MANIFEST).read_text()
+        )
+        self.keyed = keyed_store(root)
+        self.facts = FactStore.open(root / FACTS)
+
+    def close(self) -> None:
+        self.facts.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+def store_sha(store: WireStore) -> str:
+    digest = hashlib.sha256()
+    for cassette in store.cassettes():
+        digest.update(cassette.header.model_dump_json().encode())
+        for exchange in cassette.exchanges:
+            digest.update(exchange.model_dump_json().encode())
+    return digest.hexdigest()
+
+
+def _builds(store: WireStore, host: str) -> dict[int, int]:
+    builds = Counter(
+        cassette.header.builds[host]
+        for cassette in store.cassettes()
+        if host in cassette.header.builds
+    )
+    return dict(sorted(builds.items()))
+
+
+def _keyed_on(exchange: Exchange, host: str) -> bool:
+    return exchange.host == host and class_of(exchange.method, exchange.path) == "keyed"
+
+
+def _newest(store: WireStore, host: str) -> tuple[dict[str, _Held], int]:
+    held: dict[str, _Held] = {}
+    superseded: set[str] = set()
+    cassettes = sorted(
+        store.cassettes(),
+        key=lambda cassette: (cassette.header.recorded_at, cassette.header.cassette),
+    )
+    for cassette in cassettes:
+        for exchange in cassette.exchanges:
+            if not _keyed_on(exchange, host):
+                continue
+            one = _Held(
+                exchange=exchange, header=cassette.header, store_root=store.root
+            )
+            key = exchange.key()
+            before = held.get(key)
+            if before is not None and before.answer() != one.answer():
+                superseded.add(key)
+            held[key] = one
+    return held, len(superseded)
+
+
+def _keyed(stores: Sequence[WireStore], host: str) -> tuple[list[_Held], int]:
+    merged: dict[str, _Held] = {}
+    superseded = 0
+    for store in stores:
+        newest, replaced = _newest(store, host)
+        superseded += replaced
+        for key, held in newest.items():
+            before = merged.get(key)
+            if before is not None and before.answer() != held.answer():
+                message = f"the key {key} is answered otherwise by two inputs"
+                raise SnapshotRefusedError(message)
+            merged.setdefault(key, held)
+    return [merged[key] for key in sorted(merged)], superseded
+
+
+def _write_keyed(held: list[_Held], root: Path) -> WireStore:
+    target = WireStore(root)
+    exchanges: list[Exchange] = []
+    for seq, one in enumerate(held):
+        exchange = one.exchange
+        if exchange.response is not None:
+            body = WireStore(one.store_root).read_body(exchange.response)
+            target.put_body(body)
+        exchanges.append(exchange.model_copy(update={"seq": seq, "epoch": 0}))
+    newest = max((one.header.recorded_at for one in held), default=None)
+    if newest is not None:
+        target.write_cassette(
+            Cassette(
+                header=CassetteHeader(cassette=KEYED, recorded_at=newest),
+                exchanges=exchanges,
+            )
+        )
+    return target
+
+
+def _sealed(
+    host: str,
+    inputs: list[SnapshotInput],
+    keyed: int,
+    superseded: int,
+    contents: dict[str, str],
+) -> SnapshotManifest:
+    sealed = {
+        "host": host,
+        "inputs": [one.model_dump(mode="json") for one in inputs],
+        "keyed": keyed,
+        "superseded": superseded,
+        **contents,
+    }
+    text = json.dumps(sealed, sort_keys=True, separators=(",", ":"))
+    return SnapshotManifest(
+        host=host,
+        inputs=inputs,
+        keyed=keyed,
+        superseded=superseded,
+        sha=hashlib.sha256(text.encode()).hexdigest(),
+    )
+
+
+def _build(stores: Sequence[WireStore], host: str, root: Path) -> SnapshotManifest:
+    held, superseded = _keyed(stores, host)
+    keyed = _write_keyed(held, root / KEYED)
+    for store in stores:
+        facts_from_wire(store, host, root / FACTS)
+    with FactStore.open(root / FACTS) as facts:
+        facts_sha = facts.digest()
+    manifest = _sealed(
+        host,
+        [
+            SnapshotInput(sha=store_sha(store), builds=_builds(store, host))
+            for store in stores
+        ],
+        len(held),
+        superseded,
+        {"facts": facts_sha, "keyedStore": store_sha(keyed)},
+    )
+    (root / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n")
+    return manifest
+
+
+def write_snapshot(
+    stores: Sequence[WireStore], host: str, out: Path
+) -> SnapshotManifest:
+    if out.exists():
+        message = f"{out} already exists; a snapshot is written once"
+        raise SnapshotRefusedError(message)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+    try:
+        manifest = _build(stores, host, scratch)
+    except BaseException:
+        shutil.rmtree(scratch)
+        raise
+    scratch.rename(out)
+    return manifest

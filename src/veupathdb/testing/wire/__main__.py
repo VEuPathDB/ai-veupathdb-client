@@ -35,6 +35,7 @@ from veupathdb.testing.wire.bench.pilot_check import pilot_check
 from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.bench.search_catalog import read_catalog
+from veupathdb.testing.wire.bench.snapshot import write_snapshot
 from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
@@ -85,6 +86,10 @@ def _parser() -> argparse.ArgumentParser:
     planning.add_argument("--wire", type=Path)
     planning.add_argument("--catalog", type=Path)
     planning.add_argument("--organism", action="append", default=None)
+    snapshotting = commands.add_parser("bench-snapshot")
+    snapshotting.add_argument("--wire", type=Path, action="append", required=True)
+    snapshotting.add_argument("--site", required=True)
+    snapshotting.add_argument("--out", type=Path, required=True)
     filling = commands.add_parser("bench-fill")
     filling.add_argument("--plan", type=Path, required=True)
     filling.add_argument("--out", type=Path, required=True)
@@ -117,6 +122,17 @@ def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore
         facts_from_wire(store, site, out)
         with FactStore.open(out) as facts:
             yield facts
+
+
+def _snapshot(args: argparse.Namespace) -> None:
+    stores = [WireStore(wire) for wire in args.wire]
+    try:
+        manifest = write_snapshot(stores, args.site, args.out)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    sys.stdout.write(
+        f"snapshot {args.out}: {manifest.keyed} keyed, sha {manifest.sha}\n"
+    )
 
 
 def _reproduce(wire: Path, site: str) -> int:
@@ -245,6 +261,8 @@ def main(argv: list[str] | None = None) -> None:
                 raise SystemExit(code)
         case "bench-plan":
             _plan(args)
+        case "bench-snapshot":
+            _snapshot(args)
         case "bench-reproduce" | "bench-pilot-check":
             code = _checked(args)
             if code:

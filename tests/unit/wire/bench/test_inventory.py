@@ -4,7 +4,13 @@ from pathlib import Path
 import pytest
 
 from veupathdb.testing.wire import WireStore
-from veupathdb.testing.wire.bench.inventory import CLASSES, Shape, shape_of, tally
+from veupathdb.testing.wire.bench.inventory import (
+    CLASSES,
+    Shape,
+    class_of,
+    shape_of,
+    tally,
+)
 
 E2E_WIRE = Path(os.environ.get("E2E_WIRE", ""))
 NEEDS_E2E_WIRE = "E2E_WIRE names no e2e recording directory"
@@ -144,3 +150,9 @@ def test_a_step_analysis_result_is_keyed() -> None:
 def test_a_tabular_report_is_computed(path: str) -> None:
     shape = shape_of("POST", path)
     assert CLASSES[f"{shape.method} {shape.template}"] == "computed"
+
+
+def test_a_shape_takes_its_class_and_an_unknown_shape_is_a_miss() -> None:
+    assert class_of("GET", "/plasmo.qa/service/record-types/transcript") == "keyed"
+    assert class_of("POST", "/plasmo.qa/service/users/7/steps") == "state"
+    assert class_of("POST", "/plasmo.qa/service/users/7/baskets") == "miss"

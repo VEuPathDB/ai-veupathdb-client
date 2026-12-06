@@ -144,3 +144,8 @@ CLASSES: Mapping[str, ShapeClass] = MappingProxyType(
         "POST /temporary-results": "state",
     }
 )
+
+
+def class_of(method: str, path: str) -> ShapeClass:
+    shape = shape_of(method, path)
+    return CLASSES.get(f"{shape.method} {shape.template}", "miss")

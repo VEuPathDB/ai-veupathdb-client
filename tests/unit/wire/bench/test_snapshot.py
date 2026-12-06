@@ -1,0 +1,247 @@
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from tests.unit.wire.bench._wire import (
+    PLASMO,
+    RECORDED_AT,
+    SERVICE,
+    SIGNALP,
+    SIGNALP_VALUES,
+    TM,
+    TM_VALUES,
+    TOXO,
+    Recorder,
+    report,
+)
+
+from veupathdb.testing.wire import Cassette, CassetteHeader, WireStore
+from veupathdb.testing.wire.__main__ import main
+from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.leaf_key import leaf_key
+from veupathdb.testing.wire.bench.records import Counts
+from veupathdb.testing.wire.bench.snapshot import (
+    FACTS,
+    KEYED,
+    MANIFEST,
+    SnapshotManifest,
+    SnapshotRefusedError,
+    keyed_store,
+    write_snapshot,
+)
+
+CATALOG = f"{SERVICE}/record-types/transcript/searches"
+RECORD_TYPE = f"{SERVICE}/record-types/transcript"
+COUNT_ONLY = {"pagination": {"offset": 0, "numRecords": 0}}
+
+
+def _write(store: WireStore, recorder: Recorder, name: str, at_hours: int = 0) -> None:
+    store.write_cassette(
+        Cassette(
+            header=CassetteHeader(
+                cassette=name,
+                recorded_at=RECORDED_AT + timedelta(hours=at_hours),
+                builds={PLASMO: 72},
+            ),
+            exchanges=recorder.exchanges,
+        )
+    )
+
+
+def _input(
+    root: Path,
+    catalog: object,
+    name: str = "t/one",
+    at_hours: int = 0,
+    store: WireStore | None = None,
+) -> WireStore:
+    wire_store = store or WireStore(root)
+    wire = Recorder(wire_store)
+    wire.add("GET", CATALOG, response=catalog)
+    _write(wire_store, wire, name, at_hours)
+    return wire_store
+
+
+def _counted(store: WireStore, search: str, values: dict[str, str], n: int) -> None:
+    wire = Recorder(store)
+    wire.add(
+        "POST",
+        f"{SERVICE}/record-types/transcript/searches/{search}/reports/standard",
+        {"searchConfig": {"parameters": values}, "reportConfig": COUNT_ONLY},
+        report([], n, n),
+    )
+    _write(store, wire, f"counts/{search}")
+
+
+def _manifest(snap: Path) -> SnapshotManifest:
+    return SnapshotManifest.model_validate_json((snap / MANIFEST).read_text())
+
+
+def test_a_snapshot_holds_the_keyed_exchanges_of_its_host(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    wire = Recorder(store)
+    wire.add("GET", RECORD_TYPE, response=["transcript"])
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    _write(store, wire, "t/two")
+    toxo = Recorder(store, TOXO)
+    toxo.add("GET", "/toxo.qa/service/record-types/transcript", response=["transcript"])
+    _write(store, toxo, "t/toxo")
+
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+
+    keyed = keyed_store(tmp_path / "snap")
+    held = {exchange.path: exchange for exchange in keyed}
+    assert sorted(held) == [RECORD_TYPE, CATALOG]
+    assert keyed.body(held[CATALOG]) == b'[{"urlSegment": "GenesWithSignalPeptide"}]'
+    assert _manifest(tmp_path / "snap").keyed == 2
+
+
+def test_two_inputs_that_answer_one_key_differently_are_refused(
+    tmp_path: Path,
+) -> None:
+    first = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    second = _input(tmp_path / "b", [{"urlSegment": TM}])
+
+    with pytest.raises(SnapshotRefusedError, match=f"GET\\|{CATALOG}"):
+        write_snapshot([first, second], PLASMO, tmp_path / "snap")
+    assert not (tmp_path / "snap").exists()
+
+
+def test_two_inputs_that_answer_one_key_alike_are_one_answer(tmp_path: Path) -> None:
+    first = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    second = _input(tmp_path / "b", [{"urlSegment": SIGNALP}])
+
+    write_snapshot([first, second], PLASMO, tmp_path / "snap")
+
+    assert len(list(keyed_store(tmp_path / "snap"))) == 1
+
+
+def test_within_one_input_the_newest_answer_of_a_key_stands(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": TM}], "t/late", at_hours=2)
+    _input(tmp_path / "a", [{"urlSegment": SIGNALP}], "t/early", store=store)
+
+    write_snapshot([store], PLASMO, tmp_path / "snap")
+
+    keyed = keyed_store(tmp_path / "snap")
+    (exchange,) = keyed
+    assert keyed.body(exchange) == b'[{"urlSegment": "GenesByTransmembraneDomains"}]'
+    assert _manifest(tmp_path / "snap").superseded == 1
+
+
+def test_the_snapshot_sha_is_stable(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    _counted(store, SIGNALP, SIGNALP_VALUES, 442)
+
+    write_snapshot([store], PLASMO, tmp_path / "one")
+    write_snapshot([store], PLASMO, tmp_path / "two")
+
+    one = _manifest(tmp_path / "one")
+    assert one == _manifest(tmp_path / "two")
+    assert one.host == PLASMO
+    assert [read.builds for read in one.inputs] == [{72: 2}]
+    assert len(one.sha) == 64
+
+
+def test_another_input_gives_another_sha(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    write_snapshot([store], PLASMO, tmp_path / "one")
+    _counted(store, SIGNALP, SIGNALP_VALUES, 442)
+    write_snapshot([store], PLASMO, tmp_path / "two")
+
+    one, two = _manifest(tmp_path / "one"), _manifest(tmp_path / "two")
+    assert one.inputs[0].sha != two.inputs[0].sha
+    assert one.sha != two.sha
+
+
+def test_facts_from_two_stores_merge(tmp_path: Path) -> None:
+    first = _input(tmp_path / "a", [])
+    _counted(first, SIGNALP, SIGNALP_VALUES, 442)
+    second = _input(tmp_path / "b", [])
+    _counted(second, SIGNALP, SIGNALP_VALUES, 442)
+    _counted(second, TM, TM_VALUES, 900)
+
+    write_snapshot([first, second], PLASMO, tmp_path / "snap")
+
+    with FactStore.open(tmp_path / "snap" / FACTS) as facts:
+        signalp = facts.leaf(leaf_key("transcript", SIGNALP, SIGNALP_VALUES))
+        tm = facts.leaf(leaf_key("transcript", TM, TM_VALUES))
+    assert signalp is not None
+    assert signalp.counts == Counts(total=442, display=442)
+    assert tm is not None
+    assert tm.counts == Counts(total=900, display=900)
+
+
+def test_facts_two_stores_read_otherwise_are_refused(tmp_path: Path) -> None:
+    first = _input(tmp_path / "a", [])
+    _counted(first, SIGNALP, SIGNALP_VALUES, 442)
+    second = _input(tmp_path / "b", [])
+    _counted(second, SIGNALP, SIGNALP_VALUES, 441)
+
+    with pytest.raises(ValueError, match="two reads with other counts"):
+        write_snapshot([first, second], PLASMO, tmp_path / "snap")
+    assert not (tmp_path / "snap").exists()
+
+
+def test_the_command_writes_a_snapshot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    second = _input(tmp_path / "b", [{"urlSegment": SIGNALP}])
+    snap = tmp_path / "snap"
+
+    main(
+        [
+            "bench-snapshot",
+            "--wire",
+            str(first.root),
+            "--wire",
+            str(second.root),
+            "--site",
+            PLASMO,
+            "--out",
+            str(snap),
+        ]
+    )
+
+    sha = _manifest(snap).sha
+    assert capsys.readouterr().out == f"snapshot {snap}: 1 keyed, sha {sha}\n"
+    assert (snap / FACTS).is_file()
+    assert (snap / KEYED).is_dir()
+
+
+def test_the_command_refuses_an_out_that_exists(tmp_path: Path) -> None:
+    store = _input(tmp_path / "a", [])
+    (tmp_path / "snap").mkdir()
+
+    with pytest.raises(SystemExit, match="already exists"):
+        main(
+            [
+                "bench-snapshot",
+                "--wire",
+                str(store.root),
+                "--site",
+                PLASMO,
+                "--out",
+                str(tmp_path / "snap"),
+            ]
+        )
+
+
+def test_the_command_exits_with_the_refusal(tmp_path: Path) -> None:
+    first = _input(tmp_path / "a", [{"urlSegment": SIGNALP}])
+    second = _input(tmp_path / "b", [{"urlSegment": TM}])
+
+    with pytest.raises(SystemExit, match="answered otherwise"):
+        main(
+            [
+                "bench-snapshot",
+                "--wire",
+                str(first.root),
+                "--wire",
+                str(second.root),
+                "--site",
+                PLASMO,
+                "--out",
+                str(tmp_path / "snap"),
+            ]
+        )
