@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from datetime import UTC, datetime
@@ -233,3 +234,67 @@ def test_a_url_is_built_from_the_configured_service() -> None:
     url = _session(Upstream()).url(HOST, f"{SERVICE}/users/1/steps")
     assert str(url) == f"https://{HOST}{SERVICE}/users/1/steps"
     assert url.query == b""
+
+
+class _FailingDelete(Upstream):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE" and not self.deleted and not self.refused:
+            self.refused = True
+            self.sent.append(f"{request.method} {request.url.path}")
+            return httpx.Response(500)
+        return super().__call__(request)
+
+    refused = False
+
+
+async def test_a_delete_that_fails_is_swept_again(tmp_path: Path) -> None:
+    store = WireStore(tmp_path)
+    _write(
+        store,
+        CASSETTE,
+        _exchange(0, "POST", FAKE_STEPS, 0, store, b'{"id": 100}'),
+        _exchange(1, "DELETE", f"{FAKE_STEPS}/100", 1, store, b""),
+    )
+    upstream = _FailingDelete()
+
+    await refresh(tmp_path, _session(upstream), EMAIL, "pw", HOST)
+
+    assert upstream.deleted == ["5001"]
+    assert upstream.sent.count(f"DELETE {SERVICE}/users/{REAL_ID}/steps/5001") == 2
+
+
+class _Cancelled(Upstream):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and "/steps/" in request.url.path:
+            raise asyncio.CancelledError
+        return super().__call__(request)
+
+
+async def test_a_cancelled_cassette_still_sweeps(tmp_path: Path) -> None:
+    store = WireStore(tmp_path)
+    _write(
+        store,
+        CASSETTE,
+        _exchange(0, "POST", FAKE_STEPS, 0, store, b'{"id": 100}'),
+        _exchange(1, "GET", f"{FAKE_STEPS}/100", 1, store, b'{"id": 100}'),
+    )
+    upstream = _Cancelled()
+
+    with pytest.raises(asyncio.CancelledError):
+        await refresh(tmp_path, _session(upstream), EMAIL, "pw", HOST)
+
+    assert upstream.deleted == ["5001"]
+
+
+async def test_a_failed_cassette_names_the_steps_it_swept(tmp_path: Path) -> None:
+    store = WireStore(tmp_path)
+    _write(
+        store,
+        CASSETTE,
+        _exchange(0, "POST", FAKE_STEPS, 0, store, b'{"id": 100}'),
+        _exchange(1, "GET", f"{FAKE_STEPS}/314", 1, store, b'{"id": 314}'),
+    )
+
+    result = await refresh(tmp_path, _session(Upstream()), EMAIL, "pw", HOST)
+
+    assert f"swept {SERVICE}/users/{REAL_ID}/steps/5001" in result.errors[0]

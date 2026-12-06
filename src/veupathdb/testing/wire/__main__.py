@@ -9,12 +9,29 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import SecretStr
 
 from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.fill import (
+    Account,
+    Budget,
+    BudgetTransport,
+    FillRefusedError,
+    Limits,
+    SystemClock,
+    fill,
+)
+from veupathdb.testing.wire.bench.fill_plan import (
+    ORGANISMS,
+    pilot_plan,
+    recorded_leaves,
+)
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
+from veupathdb.testing.wire.bench.search_catalog import read_catalog
 from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
@@ -24,6 +41,8 @@ from veupathdb.testing.wire.store import WireStore
 from veupathdb.wdk.site_router import load_sites_config
 
 _TIMEOUT_SECONDS = 300.0
+_CATALOG = Path("catalogs") / "plasmodb.json.gz"
+_COUNTER = Path.home() / ".cache" / "veupathdb-wire" / "fill-budget.json"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -50,7 +69,34 @@ def _parser() -> argparse.ArgumentParser:
     reproducing = commands.add_parser("bench-reproduce")
     reproducing.add_argument("--wire", type=Path, required=True)
     reproducing.add_argument("--site", required=True)
+    planning = commands.add_parser("bench-plan")
+    planned = planning.add_mutually_exclusive_group(required=True)
+    planned.add_argument("--out", type=Path)
+    planned.add_argument("--dry-run", type=Path)
+    planning.add_argument("--seed", type=int)
+    planning.add_argument("--wire", type=Path)
+    planning.add_argument("--catalog", type=Path)
+    planning.add_argument("--organism", action="append", default=None)
+    filling = commands.add_parser("bench-fill")
+    filling.add_argument("--plan", type=Path, required=True)
+    filling.add_argument("--out", type=Path, required=True)
+    filling.add_argument("--approved", required=True)
+    filling.add_argument("--counter", type=Path, default=_COUNTER)
     return parser
+
+
+def _plan(args: argparse.Namespace) -> None:
+    if args.out is not None:
+        if args.seed is None or args.wire is None:
+            message = "bench-plan --out needs --seed and --wire"
+            raise SystemExit(message)
+        organisms = args.organism or list(ORGANISMS)
+        recorded = recorded_leaves(WireStore(args.wire), HOST, organisms[0])
+        catalog = read_catalog(args.catalog or args.wire / _CATALOG)
+        store = pilot_plan(args.out, args.seed, recorded, catalog, organisms)
+    else:
+        store = WireStore(args.dry_run)
+    sys.stdout.write(f"{dry_run(store).line()}\n")
 
 
 def _reproduce(wire: Path, site: str) -> int:
@@ -63,6 +109,40 @@ def _reproduce(wire: Path, site: str) -> int:
     for line in summary(verdicts):
         sys.stdout.write(f"{line}\n")
     return 1 if any(verdict.outcome == "differs" for verdict in verdicts) else 0
+
+
+async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
+    plan = load_plan(WireStore(args.plan))
+    inputs = plan.inputs
+    limits = Limits(reserve=plan.sweep_reserve())
+    budget = Budget(args.counter, SystemClock(), limits)
+    transport = BudgetTransport(budget, httpx.AsyncHTTPTransport())
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT_SECONDS, headers=user_agent_header(), transport=transport
+    ) as client:
+        session = WdkSession({inputs.host: inputs.base_url()}, client)
+        account = Account(email=email, password=SecretStr(password), host=inputs.host)
+        try:
+            result = await fill(
+                plan, WireStore(args.out), session, budget, args.approved, account
+            )
+        except FillRefusedError as error:
+            raise SystemExit(str(error)) from error
+    sys.stdout.write(
+        f"filled {result.cassettes} cassettes; {result.sent} requests sent\n"
+    )
+    left = ", ".join(result.remaining)
+    unattached = ", ".join(result.unattached)
+    for line in [
+        *result.errors,
+        *([f"stopped: {result.stopped}"] if result.stopped else []),
+        *([f"left on the account: {left}"] if left else []),
+        *([f"possible unattached steps: {unattached}"] if unattached else []),
+    ]:
+        sys.stdout.write(f"{line}\n")
+    return int(
+        bool(result.errors or result.stopped or result.remaining or result.unattached)
+    )
 
 
 async def _refresh(args: argparse.Namespace, email: str, password: str) -> int:
@@ -126,6 +206,13 @@ def main(argv: list[str] | None = None) -> None:
             code = asyncio.run(_refresh(args, email, password))
             if code:
                 raise SystemExit(code)
+        case "bench-fill":
+            email, password = _account()
+            code = asyncio.run(_fill(args, email, password))
+            if code:
+                raise SystemExit(code)
+        case "bench-plan":
+            _plan(args)
         case "bench-reproduce":
             code = _reproduce(args.wire, args.site)
             if code:

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -131,8 +132,12 @@ class WdkSession:
             raise UnsafeRequestError(msg)
         return url
 
-    async def sweep(self, host: str, path: str) -> None:
-        await self.request("DELETE", self.url(host, path), self._registered)
+    async def sweep(self, host: str, path: str) -> int:
+        answer = await self.request("DELETE", self.url(host, path), self._registered)
+        return answer.status_code
+
+    async def read(self, host: str, path: str) -> httpx.Response:
+        return await self.request("GET", self.url(host, path), self._registered)
 
     async def read_builds(self) -> None:
         for host, service in self.services.items():
@@ -199,13 +204,38 @@ class _Refreshed(BaseModel):
     error: str = ""
 
 
-class _Run:
+Leftovers = Callable[[IdMap], list[tuple[str, str]]]
+_GONE = 404
+_SUCCESS = range(200, 300)
+_STEPS = "/steps"
+_LOST = (
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.ProtocolError,
+    httpx.DecodingError,
+)
+
+
+def deleted(status: int) -> bool:
+    return status in _SUCCESS or status == _GONE
+
+
+class CassetteRun:
     def __init__(
-        self, store: WireStore, session: WdkSession, identity: Identity
+        self,
+        read_body: Callable[[str], bytes],
+        out: WireStore,
+        session: WdkSession,
+        identity: Identity,
+        leftovers: Leftovers = IdMap.sweep_paths,
     ) -> None:
-        self.store = store
+        self.read_body = read_body
+        self.out = out
         self.session = session
         self.identity = identity
+        self.leftovers = leftovers
+        self.unswept: list[str] = []
+        self.unattached: list[str] = []
 
     def _real(self, text: str) -> str:
         text = _FAKE.sub(str(self.identity.user_id), text)
@@ -216,67 +246,96 @@ class _Run:
         ids = IdMap(self.identity.user_id)
         sent: list[tuple[Exchange, Answer, bytes]] = []
         compared: list[Compared] = []
+        failure = ""
         try:
-            for exchange in sorted(cassette.exchanges, key=lambda e: e.seq):
-                path = ids.rewrite_path(self._real(exchange.path))
-                body = exchange.request_bytes()
-                if not exchange.body_base64:
-                    body = (
-                        ids.rewrite_body(self._real(body.decode())).encode()
-                        if body
-                        else b""
-                    )
-                query = ids.rewrite_query(exchange.query)
-                url = self.session.url(exchange.host, path)
-                path = url.path
-                ids.check(
-                    exchange.method,
-                    path,
-                    query,
-                    body.decode(errors="replace") if body else None,
-                )
-                answer = await self.session.send(
-                    exchange.model_copy(update={"query": query}),
-                    url,
-                    body,
-                    exchange.credential,
-                )
-                old = (
-                    self.store.read_body(exchange.response)
-                    if exchange.response
-                    else b""
-                )
-                rewritten = exchange.model_copy(update={"path": path, "query": query})
-                ids.learn(rewritten, old, answer.body)
-                if exchange.method == "DELETE":
-                    ids.forget(path)
-                sent.append((rewritten, answer, body))
-                compared.append(
-                    (
-                        f"{exchange.method} {exchange.path}",
-                        exchange.status,
-                        answer.status,
-                        old,
-                        answer.body,
-                    )
-                )
-        except (UnmappedIdError, UnsafeRequestError, httpx.HTTPError) as error:
-            failure = f"{name}: {error}"
-        else:
-            failure = ""
-        failure = "; ".join(filter(None, [failure, *await self._sweep(ids)]))
+            failure = await self._played(cassette, ids, sent, compared)
+        finally:
+            swept, failures = await self._sweep(ids)
+        if failure and swept:
+            failure = f"{failure}; swept {', '.join(swept)}"
+        failure = "; ".join(filter(None, [failure, *failures]))
         if failure:
             return _Refreshed(cassette=None, row=DriftRow(cassette=name), error=failure)
         return self._written(cassette, sent, compared)
 
-    async def _sweep(self, ids: IdMap) -> list[str]:
-        failures = []
-        for host, leftover in ids.sweep_paths():
-            try:
-                await self.session.sweep(host, leftover)
-            except (UnsafeRequestError, httpx.HTTPError) as error:
-                failures.append(f"the sweep of {leftover} failed: {error}")
-        return failures
+    async def _played(
+        self,
+        cassette: Cassette,
+        ids: IdMap,
+        sent: list[tuple[Exchange, Answer, bytes]],
+        compared: list[Compared],
+    ) -> str:
+        name = cassette.header.cassette
+        try:
+            ordered = sorted(cassette.exchanges, key=lambda e: e.seq)
+            sent.extend([await self._exchange(name, e, ids, compared) for e in ordered])
+        except (UnmappedIdError, UnsafeRequestError, httpx.HTTPError) as error:
+            return f"{cassette.header.cassette}: {error}"
+        return ""
+
+    async def _exchange(
+        self, name: str, exchange: Exchange, ids: IdMap, compared: list[Compared]
+    ) -> tuple[Exchange, Answer, bytes]:
+        path = ids.rewrite_path(self._real(exchange.path))
+        body = exchange.request_bytes()
+        if not exchange.body_base64:
+            body = ids.rewrite_body(self._real(body.decode())).encode() if body else b""
+        query = ids.rewrite_query(exchange.query)
+        url = self.session.url(exchange.host, path)
+        path = url.path
+        ids.check(
+            exchange.method,
+            path,
+            query,
+            body.decode(errors="replace") if body else None,
+        )
+        try:
+            answer = await self.session.send(
+                exchange.model_copy(update={"query": query}),
+                url,
+                body,
+                exchange.credential,
+            )
+        except _LOST:
+            if exchange.method == "POST" and path.endswith(_STEPS):
+                self.unattached.append(f"{name} seq {exchange.seq}")
+            raise
+        old = self.read_body(exchange.response) if exchange.response else b""
+        rewritten = exchange.model_copy(update={"path": path, "query": query})
+        ids.learn(
+            rewritten.model_copy(update={"status": answer.status}), old, answer.body
+        )
+        if exchange.method == "DELETE" and deleted(answer.status):
+            ids.forget(path)
+        compared.append(
+            (
+                f"{exchange.method} {exchange.path}",
+                exchange.status,
+                answer.status,
+                old,
+                answer.body,
+            )
+        )
+        return rewritten, answer, body
+
+    async def _sweep(self, ids: IdMap) -> tuple[list[str], list[str]]:
+        swept: list[str] = []
+        failures: list[str] = []
+        for host, leftover in self.leftovers(ids):
+            problem = await self._swept(host, leftover)
+            if problem:
+                failures.append(problem)
+                self.unswept.append(leftover)
+            else:
+                swept.append(leftover)
+        return swept, failures
+
+    async def _swept(self, host: str, leftover: str) -> str:
+        try:
+            status = await self.session.sweep(host, leftover)
+        except (UnsafeRequestError, httpx.HTTPError) as error:
+            return f"the sweep of {leftover} failed: {error}"
+        return "" if deleted(status) else f"the sweep of {leftover} answered {status}"
 
     def _written(
         self,
@@ -286,7 +345,7 @@ class _Run:
     ) -> _Refreshed:
         name = cassette.header.cassette
         redactor = Redactor(self.identity, self.session.secrets)
-        guarded = WireStore(self.store.root, guard=redactor)
+        guarded = WireStore(self.out.root, guard=redactor)
         redacted = [
             (label, old_status, new_status, old, redactor.body(new))
             for label, old_status, new_status, old, new in compared
@@ -341,7 +400,7 @@ async def refresh(
     before = store.read_manifest()
     identity = await session.sign_in(email, password, login_host)
     await session.read_builds()
-    run = _Run(store, session, identity)
+    run = CassetteRun(store.read_body, store, session, identity)
     stack = store.read_cassette(STACK)
     results = [await run.one(stack)] if stack else []
     gate = asyncio.Semaphore(parallel)
