@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -306,7 +307,7 @@ async def test_a_strategy_that_will_not_go_fails_loudly(tmp_path: Path) -> None:
 
     result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
 
-    assert result.remaining == [stuck[0].rsplit("/", 1)[-1]]
+    assert result.remaining == [f"strategies/{stuck[0].rsplit('/', 1)[-1]}"]
 
 
 async def test_a_refused_strategy_sweeps_its_steps(tmp_path: Path) -> None:
@@ -417,3 +418,179 @@ def test_the_fill_command_needs_the_account_in_the_shell(
                 f"--approved={'0' * 64}",
             ]
         )
+
+
+def _left(tmp_path: Path) -> object:
+    return json.loads((tmp_path / "out" / "fill-left.json").read_text())
+
+
+async def test_a_step_sweep_that_is_refused_stays_on_the_account(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    named = strategy_named("tree 000")
+    refused_at: list[int] = []
+
+    def refused(request: httpx.Request) -> httpx.Response | None:
+        if named(request):
+            refused_at.append(upstream.next_id)
+            return httpx.Response(422, json={"status": "invalid"})
+        path = request.url.path
+        if refused_at and request.method == "DELETE" and "/steps/" in path:
+            step = int(path.rsplit("/", 1)[-1])
+            return httpx.Response(409) if step <= refused_at[0] else None
+        return None
+
+    upstream = Upstream(clock, fail=refused)
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    error = next(e for e in result.errors if "bench/trees/000" in e)
+    refused_steps = [
+        s.rsplit("/users/", 1)[1].split("/", 1)[1]
+        for s in upstream.sent
+        if s.startswith("DELETE") and "/steps/" in s
+    ]
+    assert refused_steps
+    assert "swept" not in error
+    assert error.count("answered 409") == len(refused_steps)
+    assert result.remaining == refused_steps
+    assert _left(tmp_path) == {"remaining": refused_steps, "unattached": []}
+
+
+async def test_an_interrupted_fill_reports_what_stays_on_the_account(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clock = FakeClock(NIGHT)
+
+    def cancelled(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if path.endswith("/reports/standard") and "/steps/" in path:
+            raise asyncio.CancelledError
+        if request.method == "DELETE" and "/strategies/" in path:
+            return httpx.Response(500)
+        return None
+
+    upstream = Upstream(clock, fail=cancelled)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    left = [f"strategies/{s}" for s in upstream.live]
+    assert left
+    stderr = capsys.readouterr().err
+    assert all(s in stderr for s in left)
+    assert str(REAL_ID) not in stderr
+    assert (tmp_path / "out" / "manifest.json").is_file()
+    assert _left(tmp_path) == {"remaining": left, "unattached": []}
+
+
+async def test_a_lost_step_answer_is_named_as_a_possible_step(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    hit: list[str] = []
+
+    def lost(request: httpx.Request) -> bool:
+        first = not hit
+        if request.method == "POST" and request.url.path == f"{REAL_USER}/steps":
+            hit.append(request.url.path)
+            return first
+        return False
+
+    upstream = Upstream(clock, lost=lost)
+    plan = pilot(tmp_path / "plan")
+    first = next(
+        (c.header.cassette, e.seq)
+        for c in plan.cassettes
+        for e in sorted(c.exchanges, key=lambda e: e.seq)
+        if e.method == "POST" and e.path.endswith("/steps")
+    )
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    named = f"{first[0]} seq {first[1]}"
+    assert result.unattached == [named]
+    assert _left(tmp_path) == {"remaining": [], "unattached": [named]}
+
+
+async def test_five_refusals_in_a_row_stop_the_run_and_sweep(tmp_path: Path) -> None:
+    clock = FakeClock(NIGHT)
+
+    def refused(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "POST" and request.url.path.startswith(REAL_USER):
+            return httpx.Response(400, json={"status": "bad"})
+        return None
+
+    upstream = Upstream(clock, fail=refused)
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    assert "5 answers in a row were 4xx" in result.stopped
+    assert upstream.sent[-1] == LISTED
+    refusals = [s for s in upstream.sent if s.startswith(f"POST {REAL_USER}")]
+    assert len(refusals) == 5
+
+
+async def test_a_run_never_sends_past_the_plan_ceiling(tmp_path: Path) -> None:
+    clock = FakeClock(NIGHT)
+
+    def refused(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "POST" and request.url.path == f"{REAL_USER}/strategies":
+            return httpx.Response(422, json={"status": "invalid"})
+        return None
+
+    upstream = Upstream(clock, fail=refused)
+    budget = budget_at(tmp_path, clock)
+    plan = pilot(tmp_path / "plan")
+
+    result = await run_fill(tmp_path, upstream, budget, plan)
+
+    assert "ceiling" in result.stopped
+    assert len(upstream.sent) <= plan.run_bound().ceiling()
+    assert upstream.sent[-1] == LISTED
+    assert result.sent == len(upstream.sent) == budget.count()
+
+
+async def test_a_current_user_that_does_not_parse_ends_with_a_message(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+
+    def refused(request: httpx.Request) -> httpx.Response | None:
+        if request.url.path.endswith("/users/current"):
+            return httpx.Response(403, json={"status": "forbidden"})
+        return None
+
+    upstream = Upstream(clock, fail=refused)
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    assert "current user" in result.stopped
+    assert result.cassettes == 0
+    assert (tmp_path / "out" / "manifest.json").is_file()
+
+
+async def test_a_broken_counter_stops_every_send_and_reports_what_stays(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    broke: list[str] = []
+
+    def corrupts(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if not broke and path.endswith("/reports/standard") and "/steps/" in path:
+            broke.append(f"{request.method} {path}")
+            (tmp_path / "counter.json").write_text("not a counter")
+        return None
+
+    upstream = Upstream(clock, fail=corrupts)
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
+
+    assert upstream.sent[-1] == broke[0]
+    assert "counter" in result.stopped
+    left = [f"strategies/{s}" for s in upstream.live]
+    assert left
+    assert result.remaining == left
+    assert _left(tmp_path) == {"remaining": left, "unattached": []}

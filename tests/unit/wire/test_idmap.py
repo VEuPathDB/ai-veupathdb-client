@@ -173,6 +173,17 @@ def test_a_refused_strategy_holds_no_step() -> None:
     ]
 
 
+def test_a_strategy_refused_with_an_id_holds_no_step() -> None:
+    ids = IdMap(user_id=42)
+    ids.learn(_create(f"{USERS}/steps"), b'{"id": 1}', b'{"id": 900}')
+    refused = _strategy({"stepId": 1}, status=409)
+    ids.learn(refused, b'{"id": 1}', b'{"id": 300}')
+
+    assert ("qa.plasmodb.org", f"{USERS}/steps/900") in (
+        ids.sweep_paths_outside_strategies()
+    )
+
+
 @pytest.mark.parametrize("step", [None, {"nested": 1}])
 def test_a_strategy_body_with_an_odd_step_id_is_learned_safely(step: object) -> None:
     ids = IdMap(user_id=42)

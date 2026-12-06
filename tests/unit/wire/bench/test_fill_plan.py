@@ -354,6 +354,29 @@ def test_the_plan_command_writes_and_dry_runs_a_plan(
     totals = dry_run(WireStore(plan))
     assert written == checked == f"{totals.line()}\n"
     assert totals.sha256 == dry_run(_plan(tmp_path / "same", 4)).sha256
+    assert f"; ceiling={totals.ceiling}; " in written
+
+
+def test_the_ceiling_adds_the_sweeps_and_the_closing_to_the_total(
+    tmp_path: Path,
+) -> None:
+    plan = load_plan(_plan(tmp_path, 1))
+    strategies = sum(
+        e.method == "POST" and e.path.endswith("/strategies")
+        for c in plan.cassettes
+        for e in c.exchanges
+    )
+
+    bound = plan.run_bound()
+
+    assert bound.total == plan.totals().total
+    assert bound.sweeps == plan.sweep_reserve()
+    assert bound.closing == 1 + strategies
+    assert (
+        plan.totals().ceiling
+        == bound.ceiling()
+        == (bound.total + bound.sweeps + 1 + strategies)
+    )
 
 
 def test_every_strategy_carries_the_plan_prefix(tmp_path: Path) -> None:

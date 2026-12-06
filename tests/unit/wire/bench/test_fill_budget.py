@@ -20,6 +20,7 @@ from veupathdb.testing.wire.bench.fill import (
     BudgetTransport,
     Limits,
 )
+from veupathdb.testing.wire.bench.plan import RunBound
 
 
 async def test_the_counter_survives_a_restart(tmp_path: Path) -> None:
@@ -28,7 +29,7 @@ async def test_the_counter_survives_a_restart(tmp_path: Path) -> None:
     with first.hold():
         for _ in range(3):
             await first.admit("GET")
-            first.record(200, 0.1)
+            first.record("GET", 200, 0.1)
 
     assert budget_at(tmp_path, clock).count() == 3
 
@@ -158,11 +159,75 @@ def test_the_window_is_off_hours_eastern_or_a_weekend(
 async def test_the_latency_stop_reads_the_last_twenty(tmp_path: Path) -> None:
     budget = budget_at(tmp_path, FakeClock(NIGHT))
     for _ in range(50):
-        budget.record(200, 0.1)
+        budget.record("GET", 200, 0.1)
     for _ in range(9):
-        budget.record(200, 1.0)
+        budget.record("GET", 200, 1.0)
     assert budget.stopped == ""
 
-    budget.record(200, 1.0)
+    budget.record("GET", 200, 1.0)
 
     assert "last 20" in budget.stopped
+
+
+async def test_five_refusals_in_a_row_stop_the_run_once_the_setup_is_past(
+    tmp_path: Path,
+) -> None:
+    budget = budget_at(tmp_path, FakeClock(NIGHT))
+    for _ in range(5):
+        budget.record("GET", 404, 0.1)
+    assert budget.stopped == ""
+
+    budget.past_setup()
+    for _ in range(4):
+        budget.record("POST", 422, 0.1)
+        budget.record("DELETE", 204, 0.1)
+    assert budget.stopped == ""
+
+    budget.record("GET", 400, 0.1)
+
+    assert "5 answers in a row were 4xx" in budget.stopped
+
+
+async def test_an_answer_that_is_not_4xx_ends_the_refusal_run(tmp_path: Path) -> None:
+    budget = budget_at(tmp_path, FakeClock(NIGHT))
+    budget.past_setup()
+    for status in (422, 422, 422, 422, 200, 422, 422, 422, 422):
+        budget.record("POST", status, 0.1)
+
+    assert budget.stopped == ""
+
+
+async def test_the_run_bound_keeps_room_for_sweeps_and_the_closing(
+    tmp_path: Path,
+) -> None:
+    budget = budget_at(tmp_path, FakeClock(NIGHT))
+    budget.bound = RunBound(total=2, sweeps=1, closing=1)
+    with budget.hold():
+        await budget.admit("GET")
+        await budget.admit("POST")
+        with pytest.raises(BudgetStop, match="ceiling of 4"):
+            await budget.admit("GET")
+        await budget.admit("DELETE")
+        with pytest.raises(BudgetStop, match="ceiling of 4"):
+            await budget.admit("DELETE")
+        budget.close_out()
+        await budget.admit("GET")
+        with pytest.raises(BudgetStop, match="ceiling of 4"):
+            await budget.admit("DELETE")
+
+    assert budget.count() == 4
+
+
+async def test_a_broken_counter_stops_every_later_request(tmp_path: Path) -> None:
+    budget = budget_at(tmp_path, FakeClock(NIGHT))
+    with budget.hold():
+        await budget.admit("GET")
+        budget.path.write_text("not a counter")
+        with pytest.raises(BudgetStop, match="counter"):
+            await budget.admit("GET")
+        budget.path.write_text('{"sent": []}')
+        budget.close_out()
+        with pytest.raises(BudgetStop, match="counter"):
+            await budget.admit("DELETE")
+
+    assert "counter" in budget.stopped

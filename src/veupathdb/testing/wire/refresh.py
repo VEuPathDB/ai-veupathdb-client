@@ -207,6 +207,13 @@ class _Refreshed(BaseModel):
 Leftovers = Callable[[IdMap], list[tuple[str, str]]]
 _GONE = 404
 _SUCCESS = range(200, 300)
+_STEPS = "/steps"
+_LOST = (
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.ProtocolError,
+    httpx.DecodingError,
+)
 
 
 def deleted(status: int) -> bool:
@@ -227,6 +234,8 @@ class CassetteRun:
         self.session = session
         self.identity = identity
         self.leftovers = leftovers
+        self.unswept: list[str] = []
+        self.unattached: list[str] = []
 
     def _real(self, text: str) -> str:
         text = _FAKE.sub(str(self.identity.user_id), text)
@@ -256,15 +265,16 @@ class CassetteRun:
         sent: list[tuple[Exchange, Answer, bytes]],
         compared: list[Compared],
     ) -> str:
+        name = cassette.header.cassette
         try:
             ordered = sorted(cassette.exchanges, key=lambda e: e.seq)
-            sent.extend([await self._exchange(e, ids, compared) for e in ordered])
+            sent.extend([await self._exchange(name, e, ids, compared) for e in ordered])
         except (UnmappedIdError, UnsafeRequestError, httpx.HTTPError) as error:
             return f"{cassette.header.cassette}: {error}"
         return ""
 
     async def _exchange(
-        self, exchange: Exchange, ids: IdMap, compared: list[Compared]
+        self, name: str, exchange: Exchange, ids: IdMap, compared: list[Compared]
     ) -> tuple[Exchange, Answer, bytes]:
         path = ids.rewrite_path(self._real(exchange.path))
         body = exchange.request_bytes()
@@ -279,12 +289,17 @@ class CassetteRun:
             query,
             body.decode(errors="replace") if body else None,
         )
-        answer = await self.session.send(
-            exchange.model_copy(update={"query": query}),
-            url,
-            body,
-            exchange.credential,
-        )
+        try:
+            answer = await self.session.send(
+                exchange.model_copy(update={"query": query}),
+                url,
+                body,
+                exchange.credential,
+            )
+        except _LOST:
+            if exchange.method == "POST" and path.endswith(_STEPS):
+                self.unattached.append(f"{name} seq {exchange.seq}")
+            raise
         old = self.read_body(exchange.response) if exchange.response else b""
         rewritten = exchange.model_copy(update={"path": path, "query": query})
         ids.learn(
@@ -307,13 +322,20 @@ class CassetteRun:
         swept: list[str] = []
         failures: list[str] = []
         for host, leftover in self.leftovers(ids):
-            try:
-                await self.session.sweep(host, leftover)
-            except (UnsafeRequestError, httpx.HTTPError) as error:
-                failures.append(f"the sweep of {leftover} failed: {error}")
+            problem = await self._swept(host, leftover)
+            if problem:
+                failures.append(problem)
+                self.unswept.append(leftover)
             else:
                 swept.append(leftover)
         return swept, failures
+
+    async def _swept(self, host: str, leftover: str) -> str:
+        try:
+            status = await self.session.sweep(host, leftover)
+        except (UnsafeRequestError, httpx.HTTPError) as error:
+            return f"the sweep of {leftover} failed: {error}"
+        return "" if deleted(status) else f"the sweep of {leftover} answered {status}"
 
     def _written(
         self,

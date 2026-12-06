@@ -129,17 +129,20 @@ async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
         except FillRefusedError as error:
             raise SystemExit(str(error)) from error
     sys.stdout.write(
-        f"filled {result.cassettes} cassettes; "
-        f"{budget.count()} requests in the last 24 hours\n"
+        f"filled {result.cassettes} cassettes; {result.sent} requests sent\n"
     )
     left = ", ".join(result.remaining)
+    unattached = ", ".join(result.unattached)
     for line in [
         *result.errors,
         *([f"stopped: {result.stopped}"] if result.stopped else []),
-        *([f"plan strategies left on the account: {left}"] if left else []),
+        *([f"left on the account: {left}"] if left else []),
+        *([f"possible unattached steps: {unattached}"] if unattached else []),
     ]:
         sys.stdout.write(f"{line}\n")
-    return 1 if result.errors or result.stopped or result.remaining else 0
+    return int(
+        bool(result.errors or result.stopped or result.remaining or result.unattached)
+    )
 
 
 async def _refresh(args: argparse.Namespace, email: str, password: str) -> int:
