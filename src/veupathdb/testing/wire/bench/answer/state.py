@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from pydantic.alias_generators import to_camel
 
 from veupathdb.json_types import JSONValue
+from veupathdb.testing.wire.bench.answer.admission import admitted
 from veupathdb.testing.wire.bench.answer.model import (
     Answered,
     AnswerRequest,
@@ -43,7 +44,6 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     OrthologParameters,
     SentConfig,
 )
-from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import Exchange
 from veupathdb.wdk import WDKStepTree
 
@@ -55,8 +55,6 @@ _SEARCH_CONFIG = "/users/{u}/steps/{id}/search-config"
 _STEP_TREE = "/users/{u}/strategies/{id}/step-tree"
 _DUPLICATED = "/users/{u}/strategies/{id}/duplicated-step-tree"
 _DATASETS = "/users/{u}/datasets"
-_USERS = frozenset({str(FAKE_USER_ID), "current"})
-_ID = TypeAdapter(int)
 
 
 class _Sent(BaseModel):
@@ -107,12 +105,8 @@ class _Call:
     snapshot: Snapshot
     slots: dict[str, str]
 
-    def id(self) -> int | Miss:
-        given = self.slots["{id}"]
-        try:
-            return _ID.validate_python(given)
-        except ValidationError:
-            return Miss(reason=f"id {given} is not a number")
+    def id(self) -> int:
+        return int(self.slots["{id}"])
 
     def answered(
         self, status: int, template: str, body: bytes, latency_ms: float = 0.0
@@ -247,8 +241,6 @@ def _create_step(call: _Call) -> Answered | Miss:
 
 def _step(call: _Call) -> StepRecord | Miss:
     given = call.id()
-    if isinstance(given, Miss):
-        return given
     step = call.case.steps.get(given)
     if step is None or step.deleted:
         return Miss(reason=f"step {given} is not in the case")
@@ -358,8 +350,6 @@ def _create_strategy(call: _Call) -> Answered | Miss:
 
 def _strategy(call: _Call) -> StrategyRecord | Answered | Miss:
     given = call.id()
-    if isinstance(given, Miss):
-        return given
     strategy = call.case.strategies.get(given)
     if strategy is None:
         return call.absent(STRATEGY_READ, given)
@@ -495,13 +485,7 @@ def answer(
     handler = _HANDLERS.get((shape.method, shape.template))
     if handler is None:
         return Miss(reason=f"{shape.method} {shape.template} is not served by state")
-    if request.host != snapshot.manifest.host:
-        return Miss(reason=f"host {request.host} is not the snapshot's")
-    if request.query:
-        return Miss(reason="a query on a state request")
     slots = request.slots()
-    if slots["{u}"] not in _USERS:
-        return Miss(reason=f"user {slots['{u}']} is not the bench user")
     return handler(_Call(request=request, case=case, snapshot=snapshot, slots=slots))
 
 
@@ -516,6 +500,11 @@ def apply_seed(exchange: Exchange, case: CaseState, snapshot: Snapshot) -> Miss 
         query=tuple(exchange.query),
         body=case.seeded.rewrite_body(exchange.request_bytes().decode()).encode(),
     )
+    if request.host != snapshot.manifest.host:
+        return Miss(reason=f"host {request.host} is not the snapshot's")
+    refused = admitted(request, "state")
+    if refused is not None:
+        return refused
     answered = answer(request, case, snapshot)
     if isinstance(answered, Miss):
         return answered

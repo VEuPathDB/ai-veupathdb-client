@@ -8,6 +8,7 @@ from tests.unit.wire.bench._wire import PLASMO, SERVICE, USER, Recorder
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.bench.answer import computed, state
+from veupathdb.testing.wire.bench.answer.admission import admitted
 from veupathdb.testing.wire.bench.answer.model import (
     DATASET_ID_BASE,
     STEP_ID_BASE,
@@ -744,10 +745,16 @@ def test_eda_vdi_and_step_analyses_stay_misses(
     assert "not served" in _missed(_send(snapshot, CaseState("a"), method, path, {}))
 
 
-def test_another_user_is_a_miss(snapshot: Snapshot) -> None:
-    missed = _send(snapshot, CaseState("a"), "GET", f"{SERVICE}/users/12/strategies")
+def test_another_user_is_refused_at_admission() -> None:
+    request = AnswerRequest(
+        host=PLASMO,
+        method="GET",
+        path=f"{SERVICE}/users/12/strategies",
+        query=(),
+        body=b"",
+    )
 
-    assert "user 12" in _missed(missed)
+    assert admitted(request, "state") == Miss(reason="user 12 is not the bench user")
 
 
 def test_a_seed_applies_recorded_writes_under_minted_ids(snapshot: Snapshot) -> None:

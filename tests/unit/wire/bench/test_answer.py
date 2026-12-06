@@ -4,7 +4,8 @@ from pathlib import Path
 
 import jwt
 import pytest
-from mitmproxy import http
+from mitmproxy import connection, http
+from mitmproxy.proxy.server_hooks import ServerConnectionHookData
 from tests.unit.wire._flows import answer, answered_json, flow
 from tests.unit.wire.bench._wire import PLASMO, SERVICE, TOXO, USER, Recorder
 
@@ -13,6 +14,7 @@ from veupathdb.testing import QA_SITES_FILE
 from veupathdb.testing.wire import FAKE_USER_ID, WireStore
 from veupathdb.testing.wire.__main__ import main
 from veupathdb.testing.wire.addon import cassette_email
+from veupathdb.testing.wire.bench.answer import addon as answer_addon
 from veupathdb.testing.wire.bench.answer.addon import AnswerAddon
 from veupathdb.testing.wire.bench.answer.model import (
     STEP_ID_BASE,
@@ -20,9 +22,9 @@ from veupathdb.testing.wire.bench.answer.model import (
     AnswerRequest,
     CaseState,
 )
-from veupathdb.testing.wire.bench.answer.route import family_of
+from veupathdb.testing.wire.bench.answer.route import FAMILIES, family_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
-from veupathdb.testing.wire.serve import proxy_master
+from veupathdb.testing.wire.serve import UpstreamFence, proxy_master
 from veupathdb.testing.wire.signing import CASE_CLAIM
 
 CATALOG = f"{SERVICE}/record-types/transcript/searches"
@@ -560,3 +562,123 @@ def test_the_openai_host_is_a_host_miss(addon: AnswerAddon) -> None:
     missed = _miss(made)
     assert isinstance(missed, dict)
     assert (missed["host"], missed["reason"]) == ("api.openai.com", "host")
+
+
+def test_an_error_in_a_family_halts_its_case_and_sends_nothing_upstream(
+    addon: AnswerAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(request: AnswerRequest, case: CaseState, snapshot: Snapshot) -> None:
+        raise KeyError(request.path)
+
+    monkeypatch.setattr(answer_addon, "FAMILIES", {**FAMILIES, "keyed": broken})
+    _begun(addon, CASE, OTHER)
+
+    made = _send(addon, "GET", CATALOG, _token(addon, CASE))
+
+    assert _miss(made) == {
+        "benchMiss": True,
+        "case": CASE,
+        "method": "GET",
+        "host": PLASMO,
+        "path": CATALOG,
+        "shape": "GET /record-types/{rt}/searches",
+        "family": None,
+        "reason": "proxy error: KeyError",
+    }
+    assert _end(addon, OTHER) == {
+        "case": OTHER,
+        "misses": [],
+        "halted": 0,
+        "answered": {},
+    }
+
+
+def test_an_error_without_a_case_halts_every_open_case(
+    addon: AnswerAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(request: AnswerRequest, case: CaseState, snapshot: Snapshot) -> None:
+        raise ValueError(request.path)
+
+    monkeypatch.setattr(answer_addon, "FAMILIES", {**FAMILIES, "keyed": broken})
+    _begun(addon, CASE)
+
+    made = _send(addon, "GET", CATALOG, None)
+
+    missed = _miss(made)
+    assert isinstance(missed, dict)
+    assert missed["reason"] == "proxy error: ValueError"
+    ended = _end(addon, CASE)
+    assert isinstance(ended, dict)
+    assert [miss["reason"] for miss in ended["misses"]] == [
+        "unattributed: proxy error: ValueError"
+    ]
+
+
+def test_a_step_id_that_is_not_a_number_is_refused_at_admission(
+    addon: AnswerAddon,
+) -> None:
+    _begun(addon, CASE)
+
+    made = _send(
+        addon,
+        "POST",
+        f"{STEPS}/abc/reports/standard",
+        _token(addon, CASE),
+        b'{"reportConfig": {}}',
+    )
+
+    missed = _miss(made)
+    assert isinstance(missed, dict)
+    assert missed["reason"] == "id abc is not a number"
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        (
+            "/plasmo.qa/service/users/12345/steps/200000001/reports/standard",
+            "user 12345 is not the bench user",
+        ),
+        (
+            f"{STEPS}/200000001/reports/standard?foo=bar",
+            "a query on a computed request",
+        ),
+    ],
+)
+def test_a_computed_request_for_another_user_or_with_a_query_is_refused(
+    addon: AnswerAddon, path: str, reason: str
+) -> None:
+    _begun(addon, CASE)
+
+    made = _send(addon, "POST", path, _token(addon, CASE), b'{"reportConfig": {}}')
+
+    missed = _miss(made)
+    assert isinstance(missed, dict)
+    assert missed["reason"] == reason
+
+
+def test_a_control_body_the_bench_cannot_read_is_refused(addon: AnswerAddon) -> None:
+    made = _control(addon, "POST", "begin", {"nope": 1})
+
+    assert answer(made).status_code == 400
+    refused = answered_json(made)
+    assert isinstance(refused, dict)
+    assert str(refused["error"]).startswith("a control body the bench cannot read")
+
+
+async def test_an_offline_proxy_refuses_every_upstream_connection(
+    addon: AnswerAddon, tmp_path: Path
+) -> None:
+    master = proxy_master(addon, "127.0.0.1", 0, tmp_path / "ca")
+    (fence,) = [one for one in master.addons.chain if isinstance(one, UpstreamFence)]
+    server = connection.Server(address=(PLASMO, 443))
+    data = ServerConnectionHookData(
+        server=server,
+        client=connection.Client(
+            peername=("127.0.0.1", 1), sockname=("127.0.0.1", 2), timestamp_start=0.0
+        ),
+    )
+
+    fence.server_connect(data)
+
+    assert server.error == "a proxy in answer mode reaches no site"

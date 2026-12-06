@@ -435,6 +435,27 @@ def test_an_admitted_attribute_is_served_from_the_store(
     ]
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"reportConfig": {"attributeFormat": "text"}},
+        {"reportConfig": {}, "includeEmptyTables": True},
+        {"reportConfig": {"pagination": {"offset": 0, "numRecords": 1, "x": 1}}},
+        {"reportConfig": {}, "viewFilters": [{"name": "v", "value": {}, "y": 2}]},
+    ],
+)
+def test_a_report_key_the_recordings_never_send_is_a_miss(
+    snapshot: Snapshot, trees: Trees, body: JSONObject
+) -> None:
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+
+    missed = computed.answer(_stepped(7, body), trees, snapshot)
+
+    assert type(missed) is Miss
+    assert missed.reason.startswith("an unread report request:")
+
+
 def test_a_page_of_a_leaf_with_no_records_is_a_miss(snapshot: Snapshot) -> None:
     values = {"organism": f'["{PF3D7}"]'}
     key = _count_only(snapshot, SIGNALP, values, Counts(total=3, display=2))

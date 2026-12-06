@@ -28,7 +28,7 @@ from veupathdb.testing.wire import (
     WireStore,
 )
 from veupathdb.testing.wire.addon import WireAddon, cassette_email
-from veupathdb.testing.wire.signing import TokenClaims
+from veupathdb.testing.wire.signing import SigningKey, TokenClaims, token_claims
 from veupathdb.wdk import validate_oauth_token
 
 CASSETTE = "feature@plasmodb/a.spec.ts/one-1"
@@ -594,3 +594,13 @@ def test_the_claims_name_why_a_case_token_is_refused() -> None:
     )
     assert refusal(is_guest=True, bench_case="c") == "a case claim on a guest token"
     assert refusal(bench_case="c") == "a case claim on a guest token"
+
+
+def test_claims_of_the_wrong_type_are_refused_not_raised() -> None:
+    key = SigningKey.generate()
+    token = key.sign({"sub": "b", "is_guest": "maybe", "exp": 4102444800})
+
+    claims = token_claims(token)
+
+    assert claims is not None
+    assert claims.refusal() == "claims of the wrong type: is_guest"

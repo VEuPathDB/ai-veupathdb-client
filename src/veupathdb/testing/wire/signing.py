@@ -6,7 +6,7 @@ from typing import cast
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from jwt.algorithms import ECAlgorithm
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError
 
 from veupathdb.json_types import JSONObject
 
@@ -22,8 +22,18 @@ class TokenClaims(BaseModel):
     is_guest: bool = True
     e2e_cassette: str | None = None
     bench_case: str | None = None
+    _malformed: str | None = PrivateAttr(default=None)
+
+    @classmethod
+    def malformed(cls, error: ValidationError) -> TokenClaims:
+        claims = cls()
+        names = sorted({str(problem["loc"][0]) for problem in error.errors()})
+        claims._malformed = f"claims of the wrong type: {', '.join(names)}"
+        return claims
 
     def refusal(self) -> str | None:
+        if self._malformed is not None:
+            return self._malformed
         if self.bench_case is None:
             return None
         if self.e2e_cassette is not None:
@@ -61,4 +71,7 @@ def token_claims(token: str) -> TokenClaims | None:
         payload = jwt.decode(token, options={"verify_signature": False})
     except jwt.PyJWTError:
         return None
-    return TokenClaims.model_validate(payload)
+    try:
+        return TokenClaims.model_validate(payload)
+    except ValidationError as error:
+        return TokenClaims.malformed(error)
