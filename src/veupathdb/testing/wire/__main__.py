@@ -59,6 +59,7 @@ def _conform_parser(
     conforming.add_argument("--wire", type=Path, required=True)
     conforming.add_argument("--judging", action="store_true")
     conforming.add_argument("--races", type=Path)
+    conforming.add_argument("--require-judged", action="store_true")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -176,7 +177,7 @@ def _conform(args: argparse.Namespace) -> int:
         )
     for line in report.lines():
         sys.stdout.write(f"{line}\n")
-    return 1 if report.differs() else 0
+    return 1 if report.failed(require_judged=args.require_judged) else 0
 
 
 def _reproduce(wire: Path, site: str) -> int:

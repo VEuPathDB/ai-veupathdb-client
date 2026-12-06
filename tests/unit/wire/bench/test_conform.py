@@ -878,3 +878,40 @@ def test_the_conform_command_reads_the_races_from_a_file(
     assert state.endswith(
         "differs 0, miss 0, halted 0, slow 0, other build 0, unfed 0, exempt 1"
     )
+
+
+def test_every_family_is_reported_per_shape(tmp_path: Path) -> None:
+    snap = _snapshot(tmp_path)
+
+    with Snapshot(snap) as snapshot:
+        report = conform(snapshot, WireStore(tmp_path / "recorded"), judging=True)
+
+    shapes = {
+        tally.family: {
+            name: (one.sent, one.judged()) for name, one in tally.handlers.items()
+        }
+        for tally in report.families
+    }
+    assert shapes["keyed"] == {"GET /record-types/{rt}/searches": (1, 1)}
+    assert set(shapes) == {tally.family for tally in report.families}
+    assert all(shapes[family] for family in shapes)
+
+
+@pytest.mark.parametrize(("required", "code"), [([], None), (["--require-judged"], 1)])
+def test_the_conform_command_can_require_every_state_handler_judged(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    required: list[str],
+    code: int | None,
+) -> None:
+    snap = _snapshot(tmp_path)
+    argv = ["conform", f"--snapshot={snap}", f"--wire={tmp_path / 'recorded'}"]
+
+    if code is None:
+        main([*argv, "--judging", *required])
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            main([*argv, "--judging", *required])
+        assert stopped.value.code == code
+
+    assert "state handlers never judged: none" not in capsys.readouterr().out

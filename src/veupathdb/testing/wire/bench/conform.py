@@ -138,6 +138,9 @@ class ConformReport(BaseModel):
     def differs(self) -> bool:
         return any(tally.differs for tally in self.families)
 
+    def failed(self, *, require_judged: bool) -> bool:
+        return self.differs() or (require_judged and bool(self.unjudged))
+
     def lines(self) -> list[str]:
         mode = "judging" if self.judging else "serving"
         head = [
@@ -322,8 +325,7 @@ class _Run:
         )
         tally = self.tally(family)
         tally.sent += 1
-        if family == _STATE:
-            tally.handler(kind).sent += 1
+        tally.handler(kind).sent += 1
         if self.unfed & set(segments(exchange.path)):
             tally.unfed += 1
             return
@@ -378,15 +380,13 @@ class _Run:
     def _judged(
         tally: FamilyTally, kind: str, where: str, difference: str | None
     ) -> None:
-        handler = tally.handler(kind) if tally.family == _STATE else None
+        handler = tally.handler(kind)
         if difference is None:
             tally.equal += 1
-            if handler is not None:
-                handler.equal += 1
+            handler.equal += 1
             return
         tally.differs += 1
-        if handler is not None:
-            handler.differs += 1
+        handler.differs += 1
         if tally.first_difference is None:
             tally.first_difference = f"{where}: {difference}"
 
