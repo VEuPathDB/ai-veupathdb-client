@@ -1,0 +1,616 @@
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from pyroaring import FrozenBitMap
+from tests.unit.wire.bench._wire import PLASMO, SERVICE, TM, TM_VALUES, USER
+
+from veupathdb.json_types import JSONObject, JSONValue
+from veupathdb.testing import NEEDS_QA_RECORDING
+from veupathdb.testing.qa_sites import needs_qa_recording
+from veupathdb.testing.wdk_fixtures import fixture_request, load_recorded
+from veupathdb.testing.wire import WireStore
+from veupathdb.testing.wire.bench.answer import computed, state
+from veupathdb.testing.wire.bench.answer.model import (
+    Answered,
+    AnswerRequest,
+    CaseState,
+    Miss,
+)
+from veupathdb.testing.wire.bench.facts import Leaf, UniverseRecord
+from veupathdb.testing.wire.bench.leaf_key import leaf_key
+from veupathdb.testing.wire.bench.records import Counts, RecordId
+from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
+from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode, Node
+
+PF3D7 = "Plasmodium falciparum 3D7"
+SEARCHES = f"{SERVICE}/record-types/transcript/searches"
+RECORDED = "answer_report_by_molecular_weight"
+CASE = CaseState("case-1")
+SIGNALP = "GenesWithSignalPeptide"
+GENE_TYPE = "GenesByGeneType"
+LENGTH = "transcript_length"
+
+
+@pytest.fixture
+def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
+    write_snapshot([WireStore(tmp_path / "wire")], PLASMO, tmp_path / "snap")
+    with Snapshot(tmp_path / "snap") as opened:
+        yield opened
+
+
+class Trees:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.held: dict[int, Node] = {}
+        monkeypatch.setattr(state, "step_tree", self.step_tree)
+
+    def step_tree(
+        self, step_id: int, case: CaseState, snapshot: Snapshot
+    ) -> Node | Miss:
+        tree = self.held.get(step_id)
+        return Miss(reason=f"no step {step_id}") if tree is None else tree
+
+
+@pytest.fixture
+def trees(monkeypatch: pytest.MonkeyPatch) -> Trees:
+    return Trees(monkeypatch)
+
+
+def _record(gene: str, transcript: str) -> RecordId:
+    return RecordId(gene=gene, transcript=transcript, project="PlasmoDB")
+
+
+def _universe(
+    snapshot: Snapshot, rows: list[tuple[str, str, dict[str, str | None]]]
+) -> dict[str, int]:
+    snapshot.facts.put_universe(
+        [PF3D7],
+        [
+            UniverseRecord(
+                id=_record(gene, transcript), organism=PF3D7, attributes=attributes
+            )
+            for gene, transcript, attributes in rows
+        ],
+    )
+    at: dict[str, int] = {}
+    for _, transcript, _ in rows:
+        i = snapshot.facts.index.index_of(transcript)
+        assert i is not None
+        at[transcript] = i
+    return at
+
+
+def _put(
+    snapshot: Snapshot,
+    search: str,
+    parameters: dict[str, str],
+    counts: Counts,
+    order: list[int] | None,
+) -> str:
+    key = leaf_key("transcript", search, parameters)
+    snapshot.facts.put_leaf(
+        key,
+        Leaf(
+            search=search,
+            parameters=parameters,
+            status=200,
+            counts=counts,
+            bits=None if order is None else FrozenBitMap(order),
+            order=order,
+            ms=40.0,
+        ),
+    )
+    return key
+
+
+def _leaf(
+    snapshot: Snapshot, search: str, parameters: dict[str, str], order: list[int]
+) -> str:
+    counts = snapshot.facts.index.counts(FrozenBitMap(order))
+    return _put(snapshot, search, parameters, counts, order)
+
+
+def _count_only(
+    snapshot: Snapshot, search: str, parameters: dict[str, str], counts: Counts
+) -> str:
+    return _put(snapshot, search, parameters, counts, None)
+
+
+def _searched(search: str, body: object) -> AnswerRequest:
+    return AnswerRequest(
+        host=PLASMO,
+        method="POST",
+        path=f"{SEARCHES}/{search}/reports/standard",
+        query=(),
+        body=json.dumps(body).encode(),
+    )
+
+
+def _stepped(
+    step: int, body: JSONObject, tail: str = "reports/standard"
+) -> AnswerRequest:
+    return AnswerRequest(
+        host=PLASMO,
+        method="POST",
+        path=f"{USER}/steps/{step}/{tail}",
+        query=(),
+        body=json.dumps(body).encode(),
+    )
+
+
+def _served(answered: Answered | Miss) -> JSONObject:
+    assert type(answered) is Answered
+    assert (answered.status, answered.content_type, answered.set_cookies) == (
+        200,
+        "application/json",
+        ("wdk_check_auth",),
+    )
+    body = json.loads(answered.body)
+    assert isinstance(body, dict)
+    return body
+
+
+def _shape(value: JSONValue) -> object:
+    match value:
+        case dict():
+            return {name: _shape(inner) for name, inner in value.items()}
+        case list():
+            return [_shape(value[0])] if value else []
+        case _:
+            return type(value).__name__
+
+
+def _meta(
+    counts: tuple[int, int, int, int, int],
+    attributes: list[str],
+    pagination: JSONObject,
+) -> JSONObject:
+    total, display, view, display_view, response = counts
+    return {
+        "displayViewTotalCount": display_view,
+        "tables": [],
+        "pagination": pagination,
+        "cachePreviouslyExisted": True,
+        "viewTotalCount": view,
+        "sorting": [],
+        "recordClassName": "transcript",
+        "responseCount": response,
+        "attributes": list(attributes),
+        "totalCount": total,
+        "displayTotalCount": display,
+    }
+
+
+def _ids(body: JSONObject) -> list[str]:
+    records = body["records"]
+    assert isinstance(records, list)
+    transcripts: list[str] = []
+    for record in records:
+        assert isinstance(record, dict)
+        parts = record["id"]
+        assert isinstance(parts, list)
+        part = parts[1]
+        assert isinstance(part, dict)
+        value = part["value"]
+        assert isinstance(value, str)
+        transcripts.append(value)
+    return transcripts
+
+
+@pytest.mark.skipif(
+    needs_qa_recording(f"wdk/{RECORDED}.json"), reason=NEEDS_QA_RECORDING
+)
+def test_a_search_report_page_is_the_recorded_body(snapshot: Snapshot) -> None:
+    sent = fixture_request(RECORDED).body
+    assert sent is not None
+    recorded = load_recorded(RECORDED).json_body()
+    assert isinstance(recorded, dict)
+    parameters = {
+        "min_molecular_weight": "50000",
+        "max_molecular_weight": "50100",
+        "organism": f'["{PF3D7}"]',
+    }
+    order = [
+        snapshot.facts.index.add(record)
+        for record in (
+            _record("PF3D7_0103200", "PF3D7_0103200.1"),
+            _record("PF3D7_0901900", "PF3D7_0901900.1"),
+            _record("PF3D7_1200100", "PF3D7_1200100.1"),
+            _record("PF3D7_1400100", "PF3D7_1400100.1"),
+        )
+    ]
+    _leaf(snapshot, "GenesByMolecularWeight", parameters, order)
+
+    served = _served(
+        computed.answer(_searched("GenesByMolecularWeight", sent), CASE, snapshot)
+    )
+
+    assert served == recorded
+
+
+def test_a_count_only_search_report_gives_counts_only(snapshot: Snapshot) -> None:
+    values = {"organism": f'["{PF3D7}"]', "signalp_version": "SignalP-6.0"}
+    _count_only(snapshot, SIGNALP, values, Counts(total=117, display=116))
+    body = {
+        "searchConfig": {"parameters": values},
+        "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
+    }
+
+    served = _served(computed.answer(_searched(SIGNALP, body), CASE, snapshot))
+
+    assert served == {
+        "records": [],
+        "meta": _meta((117, 116, 117, 116, 0), [], {"offset": 0, "numRecords": 0}),
+    }
+
+
+def _two_leaves(snapshot: Snapshot) -> tuple[dict[str, int], Node]:
+    at = _universe(
+        snapshot,
+        [
+            ("PF3D7_0200100", "PF3D7_0200100.1", {"tm_count": "1"}),
+            ("PF3D7_0100100", "PF3D7_0100100.2", {"tm_count": None}),
+            ("PF3D7_1000100", "PF3D7_1000100.1", {"tm_count": "4"}),
+            ("PF3D7_0100100", "PF3D7_0100100.1", {"tm_count": "2"}),
+        ],
+    )
+    left = _leaf(
+        snapshot,
+        SIGNALP,
+        {"organism": f'["{PF3D7}"]'},
+        [at["PF3D7_0200100.1"], at["PF3D7_0100100.2"]],
+    )
+    right = _leaf(
+        snapshot,
+        GENE_TYPE,
+        {"organism": f'["{PF3D7}"]'},
+        [at["PF3D7_1000100.1"], at["PF3D7_0100100.1"]],
+    )
+    return at, CombineNode(
+        op="UNION", left=LeafNode(key=left), right=LeafNode(key=right)
+    )
+
+
+def test_a_step_page_over_a_boolean_is_in_primary_key_order(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+    body: JSONObject = {
+        "reportConfig": {
+            "attributes": ["primary_key", "tm_count"],
+            "pagination": {"offset": 1, "numRecords": 2},
+        }
+    }
+
+    served = _served(computed.answer(_stepped(7, body), CASE, snapshot))
+
+    assert served["meta"] == _meta(
+        (4, 3, 4, 3, 2), ["primary_key", "tm_count"], {"offset": 1, "numRecords": 2}
+    )
+    assert served["records"] == [
+        {
+            "tables": {},
+            "displayName": "PF3D7_0100100",
+            "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
+            "attributes": {"primary_key": "PF3D7_0100100", "tm_count": None},
+            "id": [
+                {"name": "gene_source_id", "value": "PF3D7_0100100"},
+                {"name": "source_id", "value": "PF3D7_0100100.2"},
+                {"name": "project_id", "value": "PlasmoDB"},
+            ],
+            "tableErrors": [],
+        },
+        {
+            "tables": {},
+            "displayName": "PF3D7_0200100",
+            "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
+            "attributes": {"primary_key": "PF3D7_0200100", "tm_count": "1"},
+            "id": [
+                {"name": "gene_source_id", "value": "PF3D7_0200100"},
+                {"name": "source_id", "value": "PF3D7_0200100.1"},
+                {"name": "project_id", "value": "PlasmoDB"},
+            ],
+            "tableErrors": [],
+        },
+    ]
+
+
+@pytest.mark.skipif(
+    needs_qa_recording(f"wdk/{RECORDED}.json"), reason=NEEDS_QA_RECORDING
+)
+def test_a_step_report_has_the_recorded_field_shape(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    recorded = load_recorded(RECORDED).json_body()
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+    body: JSONObject = {
+        "reportConfig": {
+            "attributes": ["primary_key"],
+            "pagination": {"offset": 0, "numRecords": 2},
+        }
+    }
+
+    served = _served(computed.answer(_stepped(7, body), CASE, snapshot))
+
+    assert _shape(served) == _shape(recorded)
+    assert list(served) == ["records", "meta"]
+
+
+def test_a_report_without_pagination_gives_every_record(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    _, union = _two_leaves(snapshot)
+    trees.held[7] = union
+    body: JSONObject = {"reportConfig": {"attributes": ["primary_key"]}}
+
+    served = _served(computed.answer(_stepped(7, body), CASE, snapshot))
+
+    assert served["meta"] == _meta(
+        (4, 3, 4, 3, 4), ["primary_key"], {"offset": 0, "numRecords": -1}
+    )
+    assert _ids(served) == [
+        "PF3D7_0100100.1",
+        "PF3D7_0100100.2",
+        "PF3D7_0200100.1",
+        "PF3D7_1000100.1",
+    ]
+
+
+def test_an_attribute_the_store_does_not_hold_is_a_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    at, union = _two_leaves(snapshot)
+    trees.held[7] = union
+    body: JSONObject = {
+        "reportConfig": {
+            "attributes": ["gene_name"],
+            "pagination": {"offset": 0, "numRecords": 1},
+        }
+    }
+
+    missed = computed.answer(_stepped(7, body), CASE, snapshot)
+
+    assert missed == Miss(reason=f"attribute gene_name of {at['PF3D7_0100100.1']}")
+
+
+def test_a_page_of_a_leaf_with_no_records_is_a_miss(snapshot: Snapshot) -> None:
+    values = {"organism": f'["{PF3D7}"]'}
+    key = _count_only(snapshot, SIGNALP, values, Counts(total=3, display=2))
+    body = {
+        "searchConfig": {"parameters": values},
+        "reportConfig": {"pagination": {"offset": 0, "numRecords": 5}},
+    }
+
+    missed = computed.answer(_searched(SIGNALP, body), CASE, snapshot)
+
+    assert missed == Miss(reason=f"record order of leaf {key}")
+
+
+def test_an_unread_leaf_is_a_miss(snapshot: Snapshot) -> None:
+    values = {"organism": f'["{PF3D7}"]'}
+    body = {
+        "searchConfig": {"parameters": values},
+        "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
+    }
+
+    missed = computed.answer(_searched(SIGNALP, body), CASE, snapshot)
+
+    assert missed == Miss(reason=f"leaf {leaf_key('transcript', SIGNALP, values)}")
+
+
+def test_a_threshold_leaf_is_served_in_primary_key_order(snapshot: Snapshot) -> None:
+    _universe(
+        snapshot,
+        [
+            ("PF3D7_1000100", "PF3D7_1000100.1", {"tm_count": "3"}),
+            ("PF3D7_0100100", "PF3D7_0100100.1", {"tm_count": "1"}),
+            ("PF3D7_0300100", "PF3D7_0300100.1", {"tm_count": "2"}),
+            ("PF3D7_0200100", "PF3D7_0200100.1", {"tm_count": None}),
+        ],
+    )
+    body: JSONObject = {
+        "searchConfig": {"parameters": dict(TM_VALUES)},
+        "reportConfig": {
+            "attributes": ["tm_count"],
+            "pagination": {"offset": 0, "numRecords": 10},
+        },
+    }
+
+    served = _served(computed.answer(_searched(TM, body), CASE, snapshot))
+
+    assert served["meta"] == _meta(
+        (2, 2, 2, 2, 2), ["tm_count"], {"offset": 0, "numRecords": 10}
+    )
+    assert _ids(served) == ["PF3D7_0300100.1", "PF3D7_1000100.1"]
+
+
+def _lengths(snapshot: Snapshot, lengths: bool) -> Node:
+    rows: list[tuple[str, str, str]] = [
+        ("PF3D7_0200100", "PF3D7_0200100.1", "900"),
+        ("PF3D7_0100100", "PF3D7_0100100.1", "300"),
+        ("PF3D7_0100100", "PF3D7_0100100.2", "1200"),
+        ("PF3D7_0300100", "PF3D7_0300100.2", "500"),
+        ("PF3D7_0300100", "PF3D7_0300100.1", "500"),
+        ("PF3D7_0400100", "PF3D7_0400100.1", "2000"),
+    ]
+    at = _universe(
+        snapshot,
+        [
+            (gene, transcript, {LENGTH: length} if lengths else {})
+            for gene, transcript, length in rows
+        ],
+    )
+    answer = [at[transcript] for _, transcript, _ in rows[:5]]
+    return LeafNode(key=_leaf(snapshot, GENE_TYPE, {"organism": "x"}, answer))
+
+
+def _representative(numRecords: int) -> JSONObject:
+    return {
+        "reportConfig": {
+            "attributes": ["primary_key"],
+            "pagination": {"offset": 0, "numRecords": numRecords},
+        },
+        "viewFilters": [
+            {"name": "representativeTranscriptOnly", "value": {}, "disabled": False}
+        ],
+    }
+
+
+def test_the_view_keeps_each_genes_longest_transcript_in_the_answers_order(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=True)
+
+    served = _served(computed.answer(_stepped(7, _representative(10)), CASE, snapshot))
+
+    assert served["meta"] == _meta(
+        (5, 3, 3, 3, 3), ["primary_key"], {"offset": 0, "numRecords": 10}
+    )
+    assert _ids(served) == ["PF3D7_0200100.1", "PF3D7_0100100.2", "PF3D7_0300100.1"]
+
+
+def test_the_representative_view_without_lengths_is_a_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=False)
+
+    missed = computed.answer(_stepped(7, _representative(0)), CASE, snapshot)
+
+    assert type(missed) is Miss
+    assert missed.reason.startswith(f"attribute {LENGTH} of ")
+
+
+def test_the_representative_view_of_a_count_only_answer_is_a_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    key = _count_only(snapshot, SIGNALP, {}, Counts(total=3, display=2))
+    trees.held[7] = LeafNode(key=key)
+
+    missed = computed.answer(_stepped(7, _representative(0)), CASE, snapshot)
+
+    assert missed == Miss(reason="records of the answer for the view")
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (
+            {"reportConfig": {"sorting": [{"attributeName": "x"}]}},
+            "a report under its own sorting",
+        ),
+        ({"reportConfig": {"tables": ["Orthologs"]}}, "tables ['Orthologs']"),
+        (
+            {"reportConfig": {}, "viewFilters": [{"name": "other", "value": {}}]},
+            "view filter other with value {}",
+        ),
+        (
+            {
+                "reportConfig": {},
+                "viewFilters": [
+                    {
+                        "name": "representativeTranscriptOnly",
+                        "value": {"longestTranscriptRequired": False},
+                    }
+                ],
+            },
+            (
+                "view filter representativeTranscriptOnly with value"
+                " {'longestTranscriptRequired': False}"
+            ),
+        ),
+    ],
+)
+def test_a_report_this_family_cannot_compute_is_a_miss(
+    snapshot: Snapshot, trees: Trees, body: JSONObject, reason: str
+) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=True)
+
+    assert computed.answer(_stepped(7, body), CASE, snapshot) == Miss(reason=reason)
+
+
+def test_an_unread_request_body_is_a_miss(snapshot: Snapshot, trees: Trees) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=True)
+
+    missed = computed.answer(_stepped(7, {}), CASE, snapshot)
+
+    assert type(missed) is Miss
+    assert missed.reason.startswith("an unread report request: ")
+
+
+def test_a_step_without_a_tree_is_the_state_familys_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    body: JSONObject = {"reportConfig": {}}
+
+    assert computed.answer(_stepped(9, body), CASE, snapshot) == Miss(
+        reason="no step 9"
+    )
+
+
+def test_the_state_family_holds_no_step_tree_yet(snapshot: Snapshot) -> None:
+    assert state.step_tree(9, CASE, snapshot) == Miss(
+        reason="the state family holds no step tree yet"
+    )
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "reports/attributesTabular",
+        "reports/gene_name-histogram",
+        "columns/gene_name/reports/byValue",
+    ],
+)
+def test_other_computed_shapes_stay_misses(
+    snapshot: Snapshot, trees: Trees, tail: str
+) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=True)
+
+    missed = computed.answer(_stepped(7, {}, tail), CASE, snapshot)
+
+    assert type(missed) is Miss
+    assert missed.reason.startswith("the computed family does not answer POST ")
+
+
+def test_a_record_type_other_than_transcript_is_a_miss(snapshot: Snapshot) -> None:
+    request = AnswerRequest(
+        host=PLASMO,
+        method="POST",
+        path=f"{SERVICE}/record-types/gene/searches/X/reports/standard",
+        query=(),
+        body=b"{}",
+    )
+
+    assert computed.answer(request, CASE, snapshot) == Miss(reason="record type gene")
+
+
+def test_the_estimated_size_follows_a_step_edit(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    _, union = _two_leaves(snapshot)
+    assert type(union) is CombineNode
+    trees.held[7] = union
+
+    before = computed.estimated_size(7, CASE, snapshot)
+    trees.held[7] = union.model_copy(update={"op": "MINUS"})
+    after = computed.estimated_size(7, CASE, snapshot)
+
+    assert (before, after) == (3, 1)
+    assert computed.estimated_size(8, CASE, snapshot) == Miss(reason="no step 8")
+
+
+def test_an_estimated_size_over_a_missing_fact_is_a_miss(
+    snapshot: Snapshot, trees: Trees
+) -> None:
+    trees.held[7] = LeafNode(key="unread")
+
+    assert computed.estimated_size(7, CASE, snapshot) == Miss(reason="leaf unread")
+
+
+def test_estimated_size_counts_genes(snapshot: Snapshot, trees: Trees) -> None:
+    trees.held[7] = _lengths(snapshot, lengths=False)
+
+    assert computed.estimated_size(7, CASE, snapshot) == 3

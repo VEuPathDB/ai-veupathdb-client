@@ -18,8 +18,14 @@ from pydantic.alias_generators import to_camel
 from veupathdb.domain import WDKRecordIdPart
 from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.bench.facts import UniverseRecord
+from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts, RecordId
-from veupathdb.testing.wire.bench.tree import Op, ThresholdColumn, ThresholdNode
+from veupathdb.testing.wire.bench.tree import (
+    LeafNode,
+    Op,
+    ThresholdColumn,
+    ThresholdNode,
+)
 from veupathdb.wdk import WDKFilterValue, WDKStepTree
 
 _PARTS = TypeAdapter(list[WDKRecordIdPart])
@@ -82,12 +88,15 @@ class Pagination(_Wdk):
 
 
 class ReportConfig(_Wdk):
+    attributes: list[str] = Field(default_factory=list)
+    tables: list[str] = Field(default_factory=list)
     sorting: list[JSONValue] = Field(default_factory=list)
     pagination: Pagination | None = None
 
 
 class ViewFilter(_Wdk):
     name: str
+    value: dict[str, JSONValue] = Field(default_factory=dict)
     disabled: bool = False
 
 
@@ -109,6 +118,13 @@ class ReportRequest(_Wdk):
             view.name == _REPRESENTATIVE and not view.disabled
             for view in self.view_filters
         )
+
+    def unread_views(self) -> list[ViewFilter]:
+        return [
+            view
+            for view in self.view_filters
+            if not view.disabled and (view.name != _REPRESENTATIVE or view.value)
+        ]
 
 
 class SearchReportRequest(ReportRequest):
@@ -295,6 +311,15 @@ def threshold_node(search: str, parameters: dict[str, str]) -> ThresholdNode | N
     if shape is None:
         return None
     return shape.model_validate(parameters).node(search)
+
+
+def search_node(
+    record_type: str, search: str, parameters: dict[str, str]
+) -> LeafNode | ThresholdNode:
+    threshold = threshold_node(search, parameters)
+    if threshold is None:
+        return LeafNode(key=leaf_key(record_type, search, parameters))
+    return threshold
 
 
 class _SearchParameter(_Wdk):

@@ -304,7 +304,7 @@ def test_the_state_and_computed_families_miss_until_served(
     )
     assert (computed_miss["family"], computed_miss["reason"]) == (
         "computed",
-        "the computed family answers nothing yet",
+        "the state family holds no step tree yet",
     )
 
 
