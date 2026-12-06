@@ -8,7 +8,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 from mitmproxy import http
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.addon import is_current_user
@@ -21,6 +21,8 @@ from veupathdb.testing.wire.bench.answer.addon import (
 from veupathdb.testing.wire.bench.answer.judged import (
     ACCOUNT_LISTINGS,
     CREATED,
+    LIST,
+    list_reordered,
     parsed,
     state_same,
 )
@@ -56,11 +58,16 @@ _APP = "GET /{p}/app"
 _DEPENDENT = "dependentParams"
 _BUNDLE = re.compile(rb"site-client\.bundle-([0-9a-f]+)\.js")
 _SITE_CONTENT = frozenset({_KEYED})
-_RACED = (
-    "turns@plasmodb/uat/first-run.spec.ts/"
-    "first-run-and-navigation-with-the-model-f8-branch-ccfacee7"
-)
-RACE = frozenset({(_RACED, 82)})
+
+
+class Race(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    cassette: str
+    seq: int
+
+
+RACES: TypeAdapter[list[Race]] = TypeAdapter(list[Race])
 
 
 class HandlerTally(BaseModel):
@@ -228,8 +235,16 @@ def _difference(
 
 
 class _Run:
-    def __init__(self, snapshot: Snapshot, store: WireStore, *, judging: bool) -> None:
+    def __init__(
+        self,
+        snapshot: Snapshot,
+        store: WireStore,
+        *,
+        judging: bool,
+        races: Iterable[Race],
+    ) -> None:
         self.store = store
+        self.races = frozenset(races)
         self.snapshot = snapshot
         self.host = snapshot.manifest.host
         hosts = frozenset({self.host})
@@ -332,20 +347,27 @@ class _Run:
         if family == _KEYED and self._superseded(sent, exchange):
             tally.superseded += 1
         difference = _difference(family, kind, exchange, ours, theirs, ids)
-        self._settled(tally, header, exchange, kind, where, difference)
+        raced = (
+            difference is not None
+            and kind == LIST
+            and Race(cassette=header.cassette, seq=exchange.seq) in self.races
+            and list_reordered(ours.content or b"", theirs, ids)
+        )
+        self._settled(tally, header, kind, where, difference, raced=raced)
 
     def _settled(
         self,
         tally: FamilyTally,
         header: CassetteHeader,
-        exchange: Exchange,
         kind: str,
         where: str,
         difference: str | None,
+        *,
+        raced: bool,
     ) -> None:
         if difference is None:
             self._judged(tally, kind, where, None)
-        elif (header.cassette, exchange.seq) in RACE:
+        elif raced:
             tally.exempt += 1
         elif self._elsewhere(header, tally.family, kind):
             tally.other_build += 1
@@ -443,9 +465,13 @@ class _Run:
 
 
 def conform(
-    snapshot: Snapshot, store: WireStore, *, judging: bool = False
+    snapshot: Snapshot,
+    store: WireStore,
+    *,
+    judging: bool = False,
+    races: Iterable[Race] = (),
 ) -> ConformReport:
-    run = _Run(snapshot, store, judging=judging)
+    run = _Run(snapshot, store, judging=judging, races=races)
     cassettes = 0
     for cassette in store.cassettes():
         cassettes += 1

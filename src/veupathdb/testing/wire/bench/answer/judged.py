@@ -16,7 +16,7 @@ from veupathdb.testing.wire.idmap import DATASETS, IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import STEPS, STRATEGIES
 
-_LIST = "GET /users/{u}/strategies"
+LIST = "GET /users/{u}/strategies"
 _ACCOUNT_COPIED = frozenset(
     {
         "createdTime",
@@ -126,10 +126,22 @@ def state_same(kind: str, mine: bytes, theirs: bytes, ids: IdMap) -> bool:
     ours, held = parsed(mine), parsed(theirs)
     if ours is None and held is None:
         return mine == theirs
-    if kind == _LIST:
+    if kind == LIST:
         held = _created(ids, held)
     if kind in CREATED:
         return _minted_id(IdMap(FAKE_USER_ID), kind, ours) == _minted_id(
             ids, kind, held
         )
     return _derived(IdMap(FAKE_USER_ID), ours) == _derived(ids, held)
+
+
+def list_reordered(mine: bytes, theirs: bytes, ids: IdMap) -> bool:
+    ours = _derived(IdMap(FAKE_USER_ID), parsed(mine))
+    held = _derived(ids, _created(ids, parsed(theirs)))
+    match (ours, held):
+        case (list(), list()):
+            return ours != held and sorted(ours, key=json.dumps) == sorted(
+                held, key=json.dumps
+            )
+        case _:
+            return False

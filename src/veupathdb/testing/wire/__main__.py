@@ -17,7 +17,7 @@ from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.bench.answer.addon import SLOW_COUNT_SECONDS, AnswerAddon
 from veupathdb.testing.wire.bench.clock import SystemClock
-from veupathdb.testing.wire.bench.conform import conform
+from veupathdb.testing.wire.bench.conform import RACES, conform
 from veupathdb.testing.wire.bench.facts import FactStore
 from veupathdb.testing.wire.bench.fill import (
     Account,
@@ -58,6 +58,7 @@ def _conform_parser(
     conforming.add_argument("--snapshot", type=Path, required=True)
     conforming.add_argument("--wire", type=Path, required=True)
     conforming.add_argument("--judging", action="store_true")
+    conforming.add_argument("--races", type=Path)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -165,7 +166,14 @@ def _snapshot(args: argparse.Namespace) -> None:
 
 def _conform(args: argparse.Namespace) -> int:
     with Snapshot(args.snapshot) as snapshot:
-        report = conform(snapshot, WireStore(args.wire), judging=args.judging)
+        report = conform(
+            snapshot,
+            WireStore(args.wire),
+            judging=args.judging,
+            races=[]
+            if args.races is None
+            else RACES.validate_json(args.races.read_bytes()),
+        )
     for line in report.lines():
         sys.stdout.write(f"{line}\n")
     return 1 if report.differs() else 0

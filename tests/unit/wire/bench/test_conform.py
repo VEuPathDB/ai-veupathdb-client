@@ -16,9 +16,14 @@ from tests.unit.wire.bench._wire import (
 from veupathdb.json_types import JSONObject
 from veupathdb.testing.wire import WireStore
 from veupathdb.testing.wire.__main__ import main
-from veupathdb.testing.wire.bench import conform as conform_module
 from veupathdb.testing.wire.bench.answer.addon import AnswerAddon, JudgingAddon
-from veupathdb.testing.wire.bench.conform import FamilyTally, conform
+from veupathdb.testing.wire.bench.conform import (
+    ConformReport,
+    FamilyTally,
+    HandlerTally,
+    Race,
+    conform,
+)
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
 from veupathdb.testing.wire.serve import served
 from veupathdb.testing.wire.signing import CASE_CLAIM
@@ -578,53 +583,54 @@ def test_the_strategy_list_is_compared_on_the_created_strategies(
     assert (judged.equal, judged.differs) == (1 - differs, differs)
 
 
-def test_the_strategy_list_is_compared_in_order(tmp_path: Path) -> None:
-    def two(root: Path, order: list[int]) -> WireStore:
-        store = _listed(root, [])
-        cassette = store.read_cassette("t/one")
-        assert cassette is not None
-        wire = Recorder(store)
-        wire.exchanges = list(cassette.exchanges[:-1])
-        sent = {"searchName": GO, "searchConfig": {"parameters": GO_SENT}}
-        wire.add("POST", STEPS, {**sent, "customName": "GO two"}, {"id": 227426361})
-        wire.add(
-            "POST",
-            STRATEGIES,
-            {
-                "name": "t",
-                "isPublic": False,
-                "isSaved": False,
-                "stepTree": {"stepId": 227426361},
-            },
-            {"id": 214698001},
-        )
-        item: JSONObject = {
-            **_object(RECORDED["list_item"]),
-            "description": "",
-            "leafAndTransformStepCount": 1,
-            "nameOfFirstStep": "GO Term",
-        }
-        named: dict[int, JSONObject] = {
-            214698000: {"name": "s", "rootStepId": 227426360, "estimatedSize": 3},
-            214698001: {"name": "t", "rootStepId": 227426361},
-        }
-        wire.add(
-            "GET",
-            STRATEGIES,
-            response=[{**item, **named[one], "strategyId": one} for one in order],
-        )
-        wire.cassette()
-        return store
+def _two(root: Path, order: list[int]) -> WireStore:
+    store = _listed(root, [])
+    cassette = store.read_cassette("t/one")
+    assert cassette is not None
+    wire = Recorder(store)
+    wire.exchanges = list(cassette.exchanges[:-1])
+    sent = {"searchName": GO, "searchConfig": {"parameters": GO_SENT}}
+    wire.add("POST", STEPS, {**sent, "customName": "GO two"}, {"id": 227426361})
+    wire.add(
+        "POST",
+        STRATEGIES,
+        {
+            "name": "t",
+            "isPublic": False,
+            "isSaved": False,
+            "stepTree": {"stepId": 227426361},
+        },
+        {"id": 214698001},
+    )
+    item: JSONObject = {
+        **_object(RECORDED["list_item"]),
+        "description": "",
+        "leafAndTransformStepCount": 1,
+        "nameOfFirstStep": "GO Term",
+    }
+    named: dict[int, JSONObject] = {
+        214698000: {"name": "s", "rootStepId": 227426360, "estimatedSize": 3},
+        214698001: {"name": "t", "rootStepId": 227426361},
+    }
+    wire.add(
+        "GET",
+        STRATEGIES,
+        response=[{**item, **named[one], "strategyId": one} for one in order],
+    )
+    wire.cassette()
+    return store
 
+
+def test_the_strategy_list_is_compared_in_order(tmp_path: Path) -> None:
     write_snapshot(
-        [two(tmp_path / "recorded", [214698001, 214698000])],
+        [_two(tmp_path / "recorded", [214698001, 214698000])],
         PLASMO,
         tmp_path / "snap",
         assume_build=72,
     )
     differs = []
     for order in ([214698001, 214698000], [214698000, 214698001]):
-        store = two(tmp_path / f"listed-{order[0]}", order)
+        store = _two(tmp_path / f"listed-{order[0]}", order)
         with Snapshot(tmp_path / "snap") as snapshot:
             report = conform(snapshot, store, judging=True)
         (state,) = [tally for tally in report.families if tally.family == "state"]
@@ -801,20 +807,74 @@ def test_a_cassette_inside_an_earlier_deploys_window_goes_to_that_deploy(
     assert (keyed.other_build, keyed.differs) == (5, 0)
 
 
-def test_the_recorded_list_race_is_exempt_by_cassette_and_seq(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _raced(store: WireStore) -> list[Race]:
+    listed = store.read_cassette("t/one")
+    assert listed is not None
+    return [Race(cassette="t/one", seq=listed.exchanges[-1].seq)]
+
+
+def _list_tally(report: ConformReport) -> HandlerTally:
+    (state,) = [tally for tally in report.families if tally.family == "state"]
+    return state.handlers["GET /users/{u}/strategies"]
+
+
+def _two_listed(tmp_path: Path) -> WireStore:
+    write_snapshot(
+        [_two(tmp_path / "recorded", [214698001, 214698000])],
+        PLASMO,
+        tmp_path / "snap",
+        assume_build=72,
+    )
+    return _two(tmp_path / "listed", [214698000, 214698001])
+
+
+def test_a_named_race_excuses_a_list_in_another_order(tmp_path: Path) -> None:
+    store = _two_listed(tmp_path)
+
+    with Snapshot(tmp_path / "snap") as snapshot:
+        report = conform(snapshot, store, judging=True, races=_raced(store))
+
+    (state,) = [tally for tally in report.families if tally.family == "state"]
+    assert (state.differs, state.exempt) == (0, 1)
+
+
+def test_a_named_race_excuses_no_other_list_difference(tmp_path: Path) -> None:
     _listed(tmp_path / "recorded", [214698000])
     write_snapshot(
         [WireStore(tmp_path / "recorded")], PLASMO, tmp_path / "snap", assume_build=72
     )
     store = _listed(tmp_path / "listed", [])
-    listed = store.read_cassette("t/one")
-    assert listed is not None
-    monkeypatch.setattr(conform_module, "RACE", {("t/one", listed.exchanges[-1].seq)})
 
     with Snapshot(tmp_path / "snap") as snapshot:
-        report = conform(snapshot, store, judging=True)
+        report = conform(snapshot, store, judging=True, races=_raced(store))
 
     (state,) = [tally for tally in report.families if tally.family == "state"]
-    assert (state.differs, state.exempt) == (0, 1)
+    assert (state.differs, state.exempt, _list_tally(report).differs) == (1, 0, 1)
+
+
+def test_the_conform_command_reads_the_races_from_a_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = _two_listed(tmp_path)
+    races = tmp_path / "races.json"
+    races.write_text(json.dumps([race.model_dump() for race in _raced(store)]))
+
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "conform",
+                f"--snapshot={tmp_path / 'snap'}",
+                f"--wire={tmp_path / 'listed'}",
+                "--judging",
+                f"--races={races}",
+            ]
+        )
+
+    (state,) = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("state:")
+    ]
+    assert state.endswith(
+        "differs 0, miss 0, halted 0, slow 0, other build 0, unfed 0, exempt 1"
+    )
