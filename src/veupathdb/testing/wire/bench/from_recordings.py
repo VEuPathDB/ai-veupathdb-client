@@ -23,15 +23,18 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     ReportAnswer,
     ReportRequest,
     SearchReportRequest,
+    SentConfig,
+    StepCreate,
     StepTreeWrite,
 )
 from veupathdb.testing.wire.models import Cassette, Exchange
 from veupathdb.testing.wire.store import WireStore
-from veupathdb.wdk import NewStepSpec, WDKIdentifier, WDKSearchConfig, WDKStepTree
+from veupathdb.wdk import WDKIdentifier, WDKStepTree
 
 _BOOLEAN = "boolean_question_"
 _ORTHOLOGS = "GenesByOrthologs"
 _ORTHOLOGS_TABLE = "Orthologs"
+_GENE = "gene"
 _SUCCESS = range(200, 300)
 
 
@@ -81,28 +84,39 @@ def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
         yield _Seen(exchange=exchange, shape=shape, slots=slots)
 
 
+def _record_types(seen: list[_Seen]) -> dict[str, str]:
+    record_types: dict[str, str] = {}
+    for one in seen:
+        if "{rt}" not in one.slots or "{s}" not in one.slots:
+            continue
+        search, record_type = one.slots["{s}"], one.slots["{rt}"]
+        held = record_types.setdefault(search, record_type)
+        if held != record_type:
+            message = f"search {search} is under record types {held} and {record_type}"
+            raise ValueError(message)
+    return record_types
+
+
 def _input(node: WDKStepTree | None) -> int | None:
     return None if node is None else node.step_id
 
 
 class _Steps:
-    def __init__(self, store: WireStore) -> None:
+    def __init__(self, store: WireStore, seen: list[_Seen]) -> None:
         self._store = store
         self._specs: dict[int, _Step] = {}
         self._inputs: dict[int, tuple[int | None, int | None]] = {}
         self._unsettled: set[int] = set()
-        self._record_types: dict[str, str] = {}
+        self._record_types = _record_types(seen)
 
     def see(self, seen: _Seen) -> None:
-        if "{rt}" in seen.slots and "{s}" in seen.slots:
-            self._record_type(seen.slots["{s}"], seen.slots["{rt}"])
         body = seen.exchange.request_bytes()
         match seen.shape:
             case Shape(method="POST", template="/users/{u}/steps"):
                 created = WDKIdentifier.model_validate_json(
                     _response(self._store, seen.exchange)
                 )
-                spec = NewStepSpec.model_validate_json(body)
+                spec = StepCreate.model_validate_json(body)
                 self._specs[created.id] = _Step(
                     search=spec.search_name, parameters=spec.search_config.parameters
                 )
@@ -119,17 +133,11 @@ class _Steps:
             case _:
                 pass
 
-    def _record_type(self, search: str, record_type: str) -> None:
-        held = self._record_types.setdefault(search, record_type)
-        if held != record_type:
-            message = f"search {search} is under record types {held} and {record_type}"
-            raise ValueError(message)
-
     def _edit(self, step: int, body: bytes) -> None:
         spec = self._specs.get(step)
         if spec is None:
             return
-        config = WDKSearchConfig.model_validate_json(body)
+        config = SentConfig.model_validate_json(body)
         self._specs[step] = _Step(search=spec.search, parameters=config.parameters)
         self._unsettled.add(step)
 
@@ -205,6 +213,9 @@ def _put_leaf(facts: FactStore, key: str, leaf: Leaf) -> None:
         if held.counts != leaf.counts:
             message = f"leaf {key} has counts {held.counts} and {leaf.counts}"
             raise ValueError(message)
+        if held.bits is not None and leaf.bits is not None and held.bits != leaf.bits:
+            message = f"leaf {key} has two whole reads with other records"
+            raise ValueError(message)
         if _detail(held) > _detail(leaf):
             return
     facts.put_leaf(key, leaf)
@@ -255,6 +266,9 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
         case Shape(method="POST", template="/record-types/{rt}/records"):
             if _ORTHOLOGS_TABLE not in RecordRequest.model_validate_json(body).tables:
                 return False
+            if seen.slots["{rt}"] != _GENE:
+                message = f"an Orthologs read of record type {seen.slots['{rt}']}"
+                raise ValueError(message)
             record = RecordAnswer.model_validate_json(_response(store, seen.exchange))
             facts.put_relations(record.gene, record.relations())
         case _:
@@ -265,20 +279,22 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
 def facts_from_wire(store: WireStore, site_host: str, out: Path) -> None:
     with FactStore.open(out) as facts:
         for cassette in store.cassettes():
-            steps = _Steps(store)
-            for seen in _seen(cassette, site_host):
-                steps.see(seen)
-                if _stored(store, facts, steps, seen):
-                    facts.put_keyed(seen.exchange.key(), _sha(seen.exchange))
+            seen = list(_seen(cassette, site_host))
+            steps = _Steps(store, seen)
+            for one in seen:
+                steps.see(one)
+                if _stored(store, facts, steps, one):
+                    facts.put_keyed(one.exchange.key(), _sha(one.exchange))
                     facts.commit()
 
 
 def recorded_trees(
     store: WireStore, cassette: Cassette, site_host: str
 ) -> dict[str, Node]:
-    steps = _Steps(store)
-    for seen in _seen(cassette, site_host):
-        steps.see(seen)
+    seen = list(_seen(cassette, site_host))
+    steps = _Steps(store, seen)
+    for one in seen:
+        steps.see(one)
     trees: dict[str, Node] = {}
     for step in steps.steps():
         tree = steps.tree(step)

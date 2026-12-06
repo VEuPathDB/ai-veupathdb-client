@@ -2,7 +2,15 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, Json, TypeAdapter
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Json,
+    TypeAdapter,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from veupathdb.domain import WDKRecordIdPart
@@ -10,7 +18,7 @@ from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.bench.facts import Relation
 from veupathdb.testing.wire.bench.records import Counts, RecordId
 from veupathdb.testing.wire.bench.tree import Op
-from veupathdb.wdk import WDKSearchConfig, WDKStepTree
+from veupathdb.wdk import WDKFilterValue, WDKStepTree
 
 _PARTS = TypeAdapter(list[WDKRecordIdPart])
 _TRANSCRIPT_ID = {
@@ -40,6 +48,36 @@ class _Plain(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
 
+_DEFAULT_FILTER = WDKFilterValue(
+    name="matched_transcript_filter_array", value={"values": ["Y"]}
+)
+
+
+class SentConfig(_Wdk):
+    parameters: dict[str, str] = Field(default_factory=dict)
+    filters: list[WDKFilterValue] = Field(default_factory=list)
+    column_filters: dict[str, JSONValue] = Field(default_factory=dict)
+    wdk_weight: int = 0
+
+    @model_validator(mode="after")
+    def _keyed_by_parameters(self) -> SentConfig:
+        if any(sent != _DEFAULT_FILTER for sent in self.filters):
+            message = f"a search config sends filters {self.filters}"
+            raise ValueError(message)
+        if self.column_filters:
+            message = f"a search config sends column filters {self.column_filters}"
+            raise ValueError(message)
+        if self.wdk_weight:
+            message = f"a search config sends weight {self.wdk_weight}"
+            raise ValueError(message)
+        return self
+
+
+class StepCreate(_Wdk):
+    search_name: str
+    search_config: SentConfig
+
+
 class ReportConfig(_Wdk):
     sorting: list[JSONValue] = Field(default_factory=list)
 
@@ -49,19 +87,20 @@ class ReportRequest(_Wdk):
 
 
 class SearchReportRequest(ReportRequest):
-    search_config: WDKSearchConfig
+    search_config: SentConfig
 
 
 class ReportMeta(_Wdk):
     total_count: int
     display_total_count: int
     response_count: int
+    view_total_count: int
 
     def counts(self) -> Counts:
         return Counts(total=self.total_count, display=self.display_total_count)
 
     def whole(self) -> bool:
-        return self.response_count == self.total_count
+        return self.response_count == self.total_count == self.view_total_count
 
 
 class ReportedRecord(_Wdk):

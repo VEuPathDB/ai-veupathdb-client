@@ -99,7 +99,7 @@ class Recorder:
 
 
 def _report(
-    records: list[tuple[str, str]], total: int, display: int
+    records: list[tuple[str, str]], total: int, display: int, view: int | None = None
 ) -> dict[str, object]:
     return {
         "records": [
@@ -119,7 +119,7 @@ def _report(
         "meta": {
             "totalCount": total,
             "displayTotalCount": display,
-            "viewTotalCount": total,
+            "viewTotalCount": total if view is None else view,
             "responseCount": len(records),
             "recordClassName": "transcript",
         },
@@ -603,3 +603,180 @@ def test_a_sorted_whole_read_keeps_bits_but_no_order(
         assert leaf is not None
         assert leaf.bits == FrozenBitMap([0, 1, 2])
         assert leaf.order is None
+
+
+def test_a_representative_read_of_the_whole_view_makes_no_bits(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    wire.add(
+        "POST",
+        f"{USER}/steps/7/reports/standard",
+        {"reportConfig": WHOLE, "viewFilters": REPRESENTATIVE},
+        _report(_transcripts(116, 0), 117, 116, view=116),
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        leaf = facts.leaf(leaf_key("transcript", SIGNALP, SIGNALP_VALUES))
+        assert leaf is not None
+        assert leaf.counts == Counts(total=117, display=116)
+        assert leaf.bits is None
+
+
+def test_an_orthologs_read_of_a_transcript_record_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.add(
+        "POST",
+        f"{SERVICE}/record-types/transcript/records",
+        {"primaryKey": [], "tables": ["Orthologs"]},
+        {"id": [{"name": "source_id", "value": "PF3D7_0100600.1"}], "tables": {}},
+    )
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="transcript"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+DEFAULT_FILTER = {
+    "name": "matched_transcript_filter_array",
+    "value": {"values": ["Y"]},
+    "disabled": False,
+}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"filters": [{"name": "gene_boolean_filter_array", "value": {}}]},
+        {"filters": [{**DEFAULT_FILTER, "value": {"values": ["N"]}}]},
+        {"wdkWeight": 10},
+        {"columnFilters": {"gene_product": {"value": "kinase"}}},
+    ],
+)
+def test_a_step_created_with_a_filter_or_weight_is_refused(
+    tmp_path: Path, store: WireStore, config: dict[str, object]
+) -> None:
+    wire = Recorder(store)
+    wire.add(
+        "POST",
+        f"{USER}/steps",
+        {
+            "searchName": SIGNALP,
+            "searchConfig": {"parameters": SIGNALP_VALUES, **config},
+        },
+        {"id": 7},
+    )
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="search config sends"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_a_search_report_with_a_filter_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.add(
+        "POST",
+        f"{SERVICE}/record-types/transcript/searches/{SIGNALP}/reports/standard",
+        {
+            "searchConfig": {
+                "parameters": SIGNALP_VALUES,
+                "filters": [{"name": "gene_boolean_filter_array", "value": {}}],
+            },
+            "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
+        },
+        _report([], 442, 440),
+    )
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="search config sends filters"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_an_edit_that_sends_a_weight_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.step(9, TM, TM_VALUES)
+    wire.add(
+        "PUT",
+        f"{USER}/steps/9/search-config",
+        {"parameters": TM_VALUES, "wdkWeight": 5},
+        status=204,
+    )
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="search config sends weight"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_the_default_transcript_filter_alone_is_accepted(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.searched(TM)
+    wire.step(9, TM, TM_VALUES)
+    wire.add(
+        "PUT",
+        f"{USER}/steps/9/search-config",
+        {
+            "parameters": TM_VALUES,
+            "filters": [DEFAULT_FILTER],
+            "columnFilters": {},
+            "wdkWeight": 0,
+        },
+        status=204,
+    )
+    wire.add(
+        "POST",
+        f"{USER}/steps/9/reports/standard",
+        {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}},
+        _report([], 9, 9),
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.leaf(leaf_key("transcript", TM, TM_VALUES)) is not None
+
+
+def test_two_whole_reads_with_other_ids_are_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _whole_step_read(wire, _transcripts(116, 1))
+    other = [("PF3D7_9999999", "PF3D7_9999999.1"), *_transcripts(115, 1)]
+    wire.add(
+        "POST",
+        f"{USER}/steps/7/reports/standard",
+        {"reportConfig": WHOLE},
+        _report(other, 117, 116),
+    )
+    wire.cassette()
+
+    with pytest.raises(ValueError, match="records"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_a_step_read_before_its_search_path_still_makes_a_leaf(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    wire.add(
+        "POST",
+        f"{USER}/steps/7/reports/standard",
+        {"reportConfig": WHOLE},
+        _report(_transcripts(3, 0), 3, 3),
+    )
+    wire.searched(SIGNALP)
+    cassette = wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        assert facts.leaf(SIGNALP_LEAF.key) is not None
+    assert recorded_trees(store, cassette, PLASMO) == {"7": SIGNALP_LEAF}
