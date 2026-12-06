@@ -283,8 +283,14 @@ def test_an_orthologs_step_reproduces_over_a_read_pair(
     facts_from_wire(store, PLASMO, out)
 
     with FactStore.open(out) as facts:
-        facts.put_organism(0, "Plasmodium falciparum 3D7")
-        facts.put_organism(1, "Plasmodium vivax P01")
+        facts.put_universe(
+            ["Plasmodium falciparum 3D7"],
+            [
+                UniverseRecord(
+                    id=facts.index.record(0), organism="Plasmodium falciparum 3D7"
+                )
+            ],
+        )
         facts.put_relations(
             OrthologRead(
                 source="Plasmodium falciparum 3D7",

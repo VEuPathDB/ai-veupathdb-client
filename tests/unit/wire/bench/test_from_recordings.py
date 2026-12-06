@@ -839,12 +839,14 @@ def test_an_exon_count_leaf_reads_the_column_of_its_scope(
         "num_exons_gte": "2",
         "num_exons_lte": "3.5",
     }
-    assert threshold_node(EXONS, parameters) == ThresholdNode(
-        search=EXONS,
-        organisms=frozenset({PF, "Plasmodium vivax P01"}),
-        column=column,
-        low=Decimal(2),
-        high=Decimal("3.5"),
+    assert threshold_node(EXONS, parameters) == ThresholdNode.model_validate(
+        {
+            "search": EXONS,
+            "organisms": [PF, "Plasmodium vivax P01"],
+            "column": column,
+            "low": "2",
+            "high": "3.5",
+        }
     )
 
 

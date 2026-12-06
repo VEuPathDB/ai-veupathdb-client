@@ -1,14 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal
-
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    NonNegativeInt,
-    TypeAdapter,
-    validate_call,
-)
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, validate_call
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing, OrthologRead
@@ -20,9 +12,8 @@ from veupathdb.testing.wire.bench.tree import (
     Op,
     OrthologNode,
     ThresholdNode,
+    column_value,
 )
-
-_NUMBER = TypeAdapter(Decimal)
 
 
 class Answer(BaseModel):
@@ -70,12 +61,8 @@ def _source_genes(bits: FrozenBitMap, facts: FactStore) -> dict[str, str] | Miss
 
 
 def _unread(read: OrthologRead, facts: FactStore) -> Missing:
-    if facts.cut(read):
-        return Missing(what=f"ortholog read cut: {read.name()}")
-    syntenic = "yes" if read.syntenic else "no"
-    return Missing(
-        what=f"orthologs from {read.source} to {read.target}, isSyntenic {syntenic}"
-    )
+    state = "cut" if facts.cut(read) else "missing"
+    return Missing(what=f"ortholog read {state}: {read.name()}")
 
 
 def _image(
@@ -130,9 +117,7 @@ def _passes(i: int, node: ThresholdNode, facts: FactStore) -> bool | Missing:
     value = facts.attribute(i, node.column)
     if isinstance(value, Missing):
         return value
-    if value is None:
-        return False
-    return node.low <= _NUMBER.validate_python(value) <= node.high
+    return node.passes(column_value(value))
 
 
 def _threshold_bits(node: ThresholdNode, facts: FactStore) -> FrozenBitMap | Missing:

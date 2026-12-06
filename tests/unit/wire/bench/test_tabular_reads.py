@@ -400,3 +400,25 @@ def test_a_threshold_column_that_is_not_a_number_is_refused_at_read(
 
     with pytest.raises(ValueError, match=rf"{read.key()}.*PF3D7_0000002\.1"):
         facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+def test_a_pair_read_placing_a_transcript_outside_a_read_universe_is_refused(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _universe(wire, [PV], PV_ROWS)
+    _pair_strategy(wire, [PF], [PV])
+    _pair_read(
+        wire,
+        [
+            [*PAIR_ROWS[0][:3], "PF3D7_0000001"],
+            ["PVP01_0000003", "PVP01_0000003.1", "PlasmoDB", "PF3D7_0000001"],
+        ],
+    )
+    wire.cassette()
+
+    with pytest.raises(
+        ValueError,
+        match=rf"universe of {PV} and ortholog read {PF} -> {PV} syntenic=no.*PVP01_0000003\.1",
+    ):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")

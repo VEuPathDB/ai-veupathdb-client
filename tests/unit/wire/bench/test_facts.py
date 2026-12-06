@@ -39,8 +39,7 @@ def _to(gene: str, target: int) -> Relation:
 
 def _targets(store: FactStore, count: int) -> None:
     for n in range(count):
-        i = store.index.add(_record(f"V{n}", f"V{n}.1"))
-        store.put_organism(i, PV)
+        store.index.add(_record(f"V{n}", f"V{n}.1"))
 
 
 THREE_TWO = Counts(total=3, display=2)
@@ -74,12 +73,8 @@ def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
         for gene, transcript in (("G1", "G1.1"), ("G1", "G1.2"), ("G2", "G2.1")):
             store.index.add(_record(gene, transcript))
         store.put_leaf("leaf-1", leaf)
-        store.put_attribute(0, "organism", "Plasmodium falciparum 3D7")
-        store.put_attribute(1, "product", None)
-        store.put_organism(0, PF)
-        store.put_organism(2, PV)
+        store.put_universe([PF], [_in(PF, "G1", "G1.1", note="x", product=None)])
         store.put_relations(PF_PV, [_to("G1", 2)])
-        store.put_universe([PF], [_in(PF, "G1", "G1.1")])
         store.put_keyed("exchange-1", "ab" * 32)
         store.put_alias("PF3D7_OLD", "G1")
     with FactStore.open(path) as reopened:
@@ -89,11 +84,9 @@ def test_a_leaf_round_trips_through_the_file(tmp_path: Path) -> None:
         assert stored.bits == BitMap([0, 1, 2])
         assert reopened.index.index_of("G2.1") == 2
         assert reopened.index.counts(BitMap([0, 1, 2])) == Counts(total=3, display=2)
-        assert reopened.attribute(0, "organism") == "Plasmodium falciparum 3D7"
-        assert reopened.attribute(1, "product") is None
-        assert reopened.attribute(2, "organism") == Missing(
-            what="attribute organism of 2"
-        )
+        assert reopened.attribute(0, "note") == "x"
+        assert reopened.attribute(0, "product") is None
+        assert reopened.attribute(2, "note") == Missing(what="attribute note of 2")
         assert reopened.organism(0) == PF
         assert reopened.organism(1) is None
         assert reopened.organism(2) == PV
@@ -169,24 +162,46 @@ def test_a_relation_to_a_transcript_of_another_organism_is_refused(
     tmp_path: Path,
 ) -> None:
     with FactStore.open(tmp_path / "facts.sqlite") as store:
-        store.index.add(_record("G1", "G1.1"))
+        store.put_universe([PF], [_in(PF, "G1", "G1.1")])
         store.index.add(_record("V0", "V0.1"))
-        store.put_organism(0, PF)
-        with pytest.raises(ValueError, match=r"V0\.1 is not in"):
-            store.put_relations(PF_PV, [_to("G1", 1)])
-        with pytest.raises(ValueError, match=r"G1\.1 is not in"):
-            store.put_relations(PF_PV, [_to("G1", 0)])
+        with pytest.raises(ValueError, match=rf"G1\.1 is in {PF}, not {PV}"):
+            store.put_relations(PF_PV, [_to("G1", 1), _to("G1", 0)])
         assert store.relation(PF_PV, "G1") is None
+        assert store.organism(1) is None
+
+
+def test_a_pair_read_places_its_targets_in_the_target_organism(
+    tmp_path: Path,
+) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        _targets(store, 2)
+        store.put_relations(PF_PV, [_to("G1", 0), _to("G2", 1)])
+        assert [store.organism(0), store.organism(1)] == [PV, PV]
+
+
+def test_a_pair_read_outside_a_read_universe_is_refused(tmp_path: Path) -> None:
+    with FactStore.open(tmp_path / "facts.sqlite") as store:
+        store.put_universe([PV], [_in(PV, "V0", "V0.1")])
+        store.index.add(_record("V3", "V3.1"))
+        with pytest.raises(
+            ValueError,
+            match=rf"universe of {PV} and ortholog read {PF} -> {PV} syntenic=no.*V3\.1",
+        ):
+            store.put_relations(PF_PV, [_to("G1", 0), _to("G1", 1)])
+        assert store.relation(PF_PV, "G1") is None
+        assert store.organism(1) is None
+        store.put_relations(PF_PV, [_to("G1", 0)])
+        assert store.relation(PF_PV, "G1") == [0]
 
 
 def test_a_record_keeps_one_organism(tmp_path: Path) -> None:
     with FactStore.open(tmp_path / "facts.sqlite") as store:
-        store.index.add(_record("G1", "G1.1"))
-        store.put_organism(0, PF)
-        store.put_organism(0, PF)
-        with pytest.raises(ValueError, match=r"G1\.1 is in"):
-            store.put_organism(0, PV)
+        store.put_universe([PF], [_in(PF, "G1", "G1.1")])
+        store.put_universe([PF], [_in(PF, "G1", "G1.1")])
+        with pytest.raises(ValueError, match=rf"G1\.1 is in {PF}, not {PV}"):
+            store.put_universe([PV], [_in(PV, "G1", "G1.1")])
         assert store.organism(0) == PF
+        assert not store.universe_read(PV)
 
 
 def _fill_one_relation_then_stop(path: Path) -> None:
@@ -332,8 +347,6 @@ def test_an_organism_lists_its_transcripts_once_its_universe_is_read(
     path = tmp_path / "facts.sqlite"
     with FactStore.open(path) as store:
         _indexed(store)
-        store.put_organism(0, PF)
-        store.put_organism(1, PV)
         assert store.transcripts_in(PF) == Missing(what=f"record universe of {PF}")
         store.put_universe([PF], [_in(PF, "G1", "G1.1"), _in(PF, "G2", "G2.1")])
     with FactStore.open(path) as reopened:
@@ -398,7 +411,9 @@ def test_a_universe_read_again_with_other_facts_is_refused(
 def test_a_universe_that_lacks_a_held_transcript_is_refused(tmp_path: Path) -> None:
     with FactStore.open(tmp_path / "facts.sqlite") as store:
         i = store.index.add(_record("G9", "G9.1"))
-        store.put_organism(i, PF)
+        store.put_relations(
+            OrthologRead(source=PV, target=PF, syntenic=False), [_to("V1", i)]
+        )
         with pytest.raises(ValueError, match=r"universe of .* lacks .*G9\.1"):
             store.put_universe([PF], PF_UNIVERSE)
         assert not store.universe_read(PF)

@@ -21,6 +21,7 @@ from veupathdb.testing.wire.bench.tree import (
     LeafNode,
     Op,
     OrthologNode,
+    ThresholdColumn,
     ThresholdNode,
 )
 
@@ -175,10 +176,17 @@ def _orthologs(
 
 
 def _placed(store: FactStore, organism: str, *records: tuple[str, str]) -> list[int]:
-    indexes = _add(store, *records)
-    for i in indexes:
-        store.put_organism(i, organism)
-    return indexes
+    store.put_universe(
+        [organism],
+        [
+            UniverseRecord(
+                id=RecordId(gene=gene, transcript=transcript, project="ToxoDB"),
+                organism=organism,
+            )
+            for gene, transcript in records
+        ],
+    )
+    return [_index(store, transcript) for _, transcript in records]
 
 
 def _read(
@@ -195,8 +203,9 @@ def _seed_orthologs(store: FactStore) -> dict[str, int]:
     indexes = _placed(
         store, _TOXO, ("G1", "G1.1"), ("G1", "G1.2"), ("G2", "G2.1"), ("P1", "P1.1")
     )
-    indexes += _placed(store, _HAMMONDIA, ("H1", "H1.1"), ("H1", "H1.2"))
-    indexes += _placed(store, _HAMMONDIA, ("H2", "H2.1"))
+    indexes += _placed(
+        store, _HAMMONDIA, ("H1", "H1.1"), ("H1", "H1.2"), ("H2", "H2.1")
+    )
     indexes += _placed(store, _NEOSPORA, ("N1", "N1.1"))
     at = dict(zip(names, indexes, strict=True))
     _put_leaf(store, "input", [at["G1.1"], at["G2.1"]])
@@ -257,7 +266,7 @@ def test_a_syntenic_image_comes_only_from_its_own_read(store: FactStore) -> None
     assert _bits(syntenic) == FrozenBitMap([at["H1.1"]])
     unread = evaluate(_orthologs(True, frozenset({_NEOSPORA})), store)
     assert unread == Missing(
-        what=f"orthologs from {_TOXO} to {_NEOSPORA}, isSyntenic yes"
+        what=f"ortholog read missing: {_TOXO} -> {_NEOSPORA} syntenic=yes"
     )
 
 
@@ -265,7 +274,7 @@ def test_an_organism_pair_that_was_not_read_is_a_miss(store: FactStore) -> None:
     _seed_orthologs(store)
     answer = evaluate(_orthologs(False, frozenset({_HAMMONDIA, _EIMERIA})), store)
     assert answer == Missing(
-        what=f"orthologs from {_TOXO} to {_EIMERIA}, isSyntenic no"
+        what=f"ortholog read missing: {_TOXO} -> {_EIMERIA} syntenic=no"
     )
 
 
@@ -276,7 +285,7 @@ def test_an_input_gene_of_another_organism_needs_its_own_read(
     _put_leaf(store, "mixed", [at["G1.1"], at["N1.1"]])
     answer = evaluate(_orthologs(False, frozenset({_HAMMONDIA}), "mixed"), store)
     assert answer == Missing(
-        what=f"orthologs from {_NEOSPORA} to {_HAMMONDIA}, isSyntenic no"
+        what=f"ortholog read missing: {_NEOSPORA} -> {_HAMMONDIA} syntenic=no"
     )
 
 
@@ -376,7 +385,10 @@ def test_a_representative_view_page_is_a_miss(store: FactStore) -> None:
 
 
 def _threshold(
-    column: str, low: str, high: str, organisms: frozenset[str] = frozenset({_TOXO})
+    column: ThresholdColumn,
+    low: str,
+    high: str,
+    organisms: frozenset[str] = frozenset({_TOXO}),
 ) -> ThresholdNode:
     return ThresholdNode(
         search="GenesByTransmembraneDomains",
@@ -417,8 +429,7 @@ def _universe(store: FactStore) -> dict[str, int]:
         ],
     )
     at = {transcript: _index(store, transcript) for _, transcript, *_ in rows}
-    (at["H1.1"],) = _placed(store, _HAMMONDIA, ("H1", "H1.1"))
-    store.put_attribute(at["H1.1"], "tm_count", "3")
+    (at["H1.1"],) = _add(store, ("H1", "H1.1"))
     return at
 
 
@@ -459,9 +470,11 @@ def test_a_threshold_over_an_unread_universe_is_a_miss(store: FactStore) -> None
 
 
 def test_a_threshold_over_an_unread_column_is_a_miss(store: FactStore) -> None:
-    at = _universe(store)
-    answer = evaluate(_threshold("isoelectric_point", "0", "9"), store)
-    assert answer == Missing(what=f"attribute isoelectric_point of {at['G1.1']}")
+    (e1,) = _placed(store, _EIMERIA, ("E1", "E1.1"))
+    answer = evaluate(
+        _threshold("gene_exon_count", "0", "9", frozenset({_EIMERIA})), store
+    )
+    assert answer == Missing(what=f"attribute gene_exon_count of {e1}")
 
 
 def test_a_threshold_combines_with_a_leaf(store: FactStore) -> None:
@@ -482,3 +495,16 @@ def test_a_cut_pair_read_is_a_miss_that_says_so(store: FactStore) -> None:
     assert answer == Missing(
         what=f"ortholog read cut: {_TOXO} -> {_EIMERIA} syntenic=yes"
     )
+
+
+def test_a_threshold_names_only_a_column_the_read_checks() -> None:
+    with pytest.raises(ValidationError):
+        ThresholdNode.model_validate(
+            {
+                "search": "GenesByMolecularWeight",
+                "organisms": [_TOXO],
+                "column": "molecular_weight",
+                "low": "0",
+                "high": "1",
+            }
+        )

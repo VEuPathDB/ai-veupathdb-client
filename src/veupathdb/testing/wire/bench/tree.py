@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 Op = Literal["INTERSECT", "UNION", "MINUS", "RMINUS", "LONLY", "RONLY"]
 
@@ -27,13 +27,25 @@ class OrthologNode(BaseModel, frozen=True):
     syntenic: bool
 
 
+ThresholdColumn = Literal["tm_count", "exon_count", "gene_exon_count"]
+THRESHOLD_COLUMNS: frozenset[str] = frozenset(get_args(ThresholdColumn))
+_COLUMN_VALUE: TypeAdapter[Decimal | None] = TypeAdapter(Decimal | None)
+
+
+def column_value(value: str | None) -> Decimal | None:
+    return _COLUMN_VALUE.validate_python(value)
+
+
 class ThresholdNode(BaseModel, frozen=True):
     kind: Literal["threshold"] = "threshold"
     search: str
     organisms: frozenset[str]
-    column: str
+    column: ThresholdColumn
     low: Decimal
     high: Decimal
+
+    def passes(self, value: Decimal | None) -> bool:
+        return value is not None and self.low <= value <= self.high
 
 
 Node = Annotated[

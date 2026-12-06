@@ -18,7 +18,7 @@ from veupathdb.domain import WDKRecordIdPart
 from veupathdb.json_types import JSONValue
 from veupathdb.testing.wire.bench.facts import UniverseRecord
 from veupathdb.testing.wire.bench.records import Counts, RecordId
-from veupathdb.testing.wire.bench.tree import Op, ThresholdNode
+from veupathdb.testing.wire.bench.tree import Op, ThresholdColumn, ThresholdNode
 from veupathdb.wdk import WDKFilterValue, WDKStepTree
 
 _PARTS = TypeAdapter(list[WDKRecordIdPart])
@@ -182,12 +182,6 @@ class UniverseRow(_TabularRecord):
         )
 
 
-class ThresholdColumns(_Plain):
-    tm_count: Decimal | None = None
-    exon_count: Decimal | None = None
-    gene_exon_count: Decimal | None = None
-
-
 class PairRow(_TabularRecord):
     orthologs: str
 
@@ -241,7 +235,10 @@ class _TransmembraneParameters(_Bounded):
         )
 
 
-_EXON_COLUMNS = {"Transcript": "exon_count", "Gene": "gene_exon_count"}
+_EXON_COLUMNS: dict[str, ThresholdColumn] = {
+    "Transcript": "exon_count",
+    "Gene": "gene_exon_count",
+}
 
 
 class _ExonCountParameters(_Bounded):

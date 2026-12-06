@@ -18,10 +18,12 @@ from veupathdb.testing.wire.bench.facts import (
 from veupathdb.testing.wire.bench.inventory import Shape, shape_of
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.tree import (
+    THRESHOLD_COLUMNS,
     CombineNode,
     LeafNode,
     Node,
     OrthologNode,
+    column_value,
 )
 from veupathdb.testing.wire.bench.wdk_bodies import (
     PAIR_COLUMNS,
@@ -39,7 +41,6 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     StepTreeWrite,
     TabularRequest,
     TaxonParameters,
-    ThresholdColumns,
     UniverseRow,
     threshold_node,
 )
@@ -369,7 +370,8 @@ def _read(
 def _universe_record(values: dict[str, str | None], key: str) -> UniverseRecord:
     row = UniverseRow.model_validate(values)
     try:
-        ThresholdColumns.model_validate(values)
+        for name in THRESHOLD_COLUMNS & values.keys():
+            column_value(values[name])
     except ValidationError as error:
         message = (
             f"exchange {key} gives transcript {row.source_id}"
@@ -405,7 +407,6 @@ def _put_pair(
     relations: list[Relation] = []
     for row in rows:
         i = facts.index.add(row.record())
-        facts.put_organism(i, read.target)
         relations.extend(Relation(gene=gene, target=i) for gene in row.genes())
     facts.put_relations(read, relations)
     return True

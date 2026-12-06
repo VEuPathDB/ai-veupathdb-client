@@ -257,7 +257,7 @@ class FactStore:
             return None
         return _LeafRow.model_validate(dict(row)).leaf()
 
-    def put_attribute(self, i: int, name: str, value: str | None) -> None:
+    def _put_attribute(self, i: int, name: str, value: str | None) -> None:
         self._db.execute(
             "INSERT OR REPLACE INTO attributes (record, name, value) VALUES (?, ?, ?)",
             (i, name, value),
@@ -272,14 +272,25 @@ class FactStore:
         value: str | None = row[0]
         return value
 
-    def put_organism(self, i: int, organism: str) -> None:
+    def _placing(self, i: int, organism: str, read: str) -> bool:
         held = self._organisms.get(i)
         if held == organism:
-            return
+            return False
+        transcript = self.index.record(i).transcript
         if held is not None:
-            transcript = self.index.record(i).transcript
             message = f"transcript {transcript} is in {held}, not {organism}"
             raise ValueError(message)
+        if self.universe_read(organism):
+            message = (
+                f"universe of {organism} and {read} have other transcripts:"
+                f" {transcript}"
+            )
+            raise ValueError(message)
+        return True
+
+    def _put_organism(self, i: int, organism: str, read: str) -> None:
+        if not self._placing(i, organism, read):
+            return
         self._db.execute("UPDATE records SET organism = ? WHERE idx = ?", (organism, i))
         self._place(i, organism)
 
@@ -297,10 +308,7 @@ class FactStore:
 
     def _check_targets(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
         for relation in relations:
-            if self.organism(relation.target) != read.target:
-                transcript = self.index.record(relation.target).transcript
-                message = f"transcript {transcript} is not in {read.target}"
-                raise ValueError(message)
+            self._placing(relation.target, read.target, f"ortholog read {read.name()}")
 
     def put_relations(self, read: OrthologRead, relations: Sequence[Relation]) -> None:
         self._check_targets(read, relations)
@@ -333,6 +341,10 @@ class FactStore:
                 " VALUES (?, ?, ?, ?, ?)",
                 [(*key, relation.gene, relation.target) for relation in relations],
             )
+            for relation in relations:
+                self._put_organism(
+                    relation.target, read.target, f"ortholog read {read.name()}"
+                )
         except BaseException:
             self._db.execute("ROLLBACK TO relations")
             raise
@@ -398,6 +410,7 @@ class FactStore:
             i = self.index.index_of(record.id.transcript)
             if i is None:
                 continue
+            self._placing(i, record.organism, f"universe of {record.organism}")
             for name, value in record.attributes.items():
                 stored = self.attribute(i, name)
                 if not isinstance(stored, Missing):
@@ -410,9 +423,9 @@ class FactStore:
         self._check_universe(organisms, records)
         for record in records:
             i = self.index.add(record.id)
-            self.put_organism(i, record.organism)
+            self._put_organism(i, record.organism, f"universe of {record.organism}")
             for name, value in record.attributes.items():
-                self.put_attribute(i, name, value)
+                self._put_attribute(i, name, value)
         self._db.executemany(
             "INSERT OR IGNORE INTO universes (organism) VALUES (?)",
             [(organism,) for organism in organisms],
