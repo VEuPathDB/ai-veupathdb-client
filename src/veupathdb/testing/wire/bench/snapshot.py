@@ -17,6 +17,7 @@ from veupathdb.testing.wire.bench.from_recordings import (
     search_definitions,
 )
 from veupathdb.testing.wire.bench.inventory import class_of
+from veupathdb.testing.wire.bench.refusals import RefusalConflictError, StepRefusals
 from veupathdb.testing.wire.models import Cassette, CassetteHeader, Exchange
 from veupathdb.testing.wire.store import WireStore
 
@@ -316,6 +317,11 @@ def _state(stores: Sequence[WireStore], host: str) -> list[_Held]:
     ]
 
 
+def _unread(exchange: Exchange) -> bytes:
+    del exchange
+    return b""
+
+
 def _build(
     given: Sequence[WireStore], host: str, root: Path, assume: int | None
 ) -> SnapshotManifest:
@@ -330,6 +336,10 @@ def _build(
     keyed = _write_held(held, root / KEYED, KEYED)
     state = _write_held(_state(stores, host), root / STATE, STATE)
     definitions = search_definitions(stores, host)
+    try:
+        StepRefusals(StateRecordings(state), _unread, definitions.record_types)
+    except RefusalConflictError as error:
+        raise SnapshotRefusedError(str(error)) from error
     searches = definitions.model_dump_json().encode()
     (root / SEARCHES).write_bytes(searches)
     facts_from_wire(stores, host, root / FACTS)

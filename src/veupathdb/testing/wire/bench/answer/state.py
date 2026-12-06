@@ -29,13 +29,7 @@ from veupathdb.testing.wire.bench.answer.model import (
     StepRecord,
     StrategyRecord,
 )
-from veupathdb.testing.wire.bench.answer.recorded import (
-    Disagreeing,
-    Template,
-    compact,
-    record_type_of,
-    recorded,
-)
+from veupathdb.testing.wire.bench.answer.recorded import compact, recorded
 from veupathdb.testing.wire.bench.answer.state_json import (
     STEP_READ,
     STRATEGY_LIST,
@@ -47,6 +41,7 @@ from veupathdb.testing.wire.bench.answer.state_json import (
     strategy_json,
 )
 from veupathdb.testing.wire.bench.inventory import shape_of
+from veupathdb.testing.wire.bench.refusals import Refused, record_type_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.bench.tree import LeafNode
 from veupathdb.testing.wire.bench.wdk_bodies import (
@@ -223,12 +218,10 @@ def _form(
 def _replayed_refusal(
     record_type: str, search: str, parameters: dict[str, str], call: _Call
 ) -> Answered | Miss | None:
-    match recorded(call.snapshot).refusal(record_type, search, parameters):
-        case Disagreeing():
-            return Miss(
-                reason=f"the recorded refusals of {record_type} {search} disagree"
-            )
-        case Template() as refused:
+    match recorded(call.snapshot).refusals.answer(record_type, search, parameters):
+        case str() as reason:
+            return Miss(reason=reason)
+        case Refused() as refused:
             return Answered(
                 status=refused.exchange.status,
                 body=refused.body,

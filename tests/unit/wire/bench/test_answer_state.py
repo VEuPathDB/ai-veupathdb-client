@@ -24,7 +24,11 @@ from veupathdb.testing.wire.bench.answer.model import (
 from veupathdb.testing.wire.bench.answer.state_json import read_parameters
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.shapes import field_shape
-from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
+from veupathdb.testing.wire.bench.snapshot import (
+    Snapshot,
+    SnapshotRefusedError,
+    write_snapshot,
+)
 from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode
 from veupathdb.testing.wire.key import FAKE_USER_ID
 from veupathdb.testing.wire.models import Exchange
@@ -1087,22 +1091,40 @@ def _refused_create(snapshot: Snapshot) -> Answered | Miss:
         return _send(snapshot, CaseState("a"), "POST", STEPS, sent)
 
 
-def test_a_refusal_with_an_accepted_create_of_the_same_key_is_not_replayed(
+def test_an_accepted_create_and_a_refusal_of_one_key_refuse_the_snapshot(
     tmp_path: Path,
 ) -> None:
-    snapshot = _refusals(tmp_path, [(422, REFUSED), (200, b'{"id": 227426999}')])
-
-    answered = _refused_create(snapshot)
-
-    assert not (isinstance(answered, Answered) and answered.status == 422)
+    with pytest.raises(SnapshotRefusedError, match="accepted and refused"):
+        _refusals(tmp_path, [(422, REFUSED), (200, b'{"id": 227426999}')])
 
 
 def test_two_different_refusals_of_one_key_are_a_miss(tmp_path: Path) -> None:
-    snapshot = _refusals(tmp_path, [(422, REFUSED), (403, b"forbidden")])
+    snapshot = _refusals(tmp_path, [(422, REFUSED), (400, b"bad")])
 
     assert _missed(_refused_create(snapshot)) == (
         f"the recorded refusals of transcript {GO} disagree"
     )
+
+
+@pytest.mark.parametrize("status", [401, 403, 409])
+def test_a_recorded_create_status_that_is_no_search_refusal_is_a_miss(
+    tmp_path: Path, status: int
+) -> None:
+    snapshot = _refusals(tmp_path, [(status, b"no")])
+
+    assert _missed(_refused_create(snapshot)) == (
+        f"a recorded {status} for transcript {GO} is not a search refusal"
+    )
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_400_or_422_of_a_create_is_replayed(tmp_path: Path, status: int) -> None:
+    snapshot = _refusals(tmp_path, [(status, REFUSED)])
+
+    answered = _refused_create(snapshot)
+
+    assert isinstance(answered, Answered)
+    assert (answered.status, answered.body) == (status, REFUSED)
 
 
 def test_one_refusal_of_a_key_is_replayed(tmp_path: Path) -> None:
