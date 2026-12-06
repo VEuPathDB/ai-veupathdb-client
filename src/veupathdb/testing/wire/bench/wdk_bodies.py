@@ -182,6 +182,12 @@ class UniverseRow(_TabularRecord):
         )
 
 
+class ThresholdColumns(_Plain):
+    tm_count: Decimal | None = None
+    exon_count: Decimal | None = None
+    gene_exon_count: Decimal | None = None
+
+
 class PairRow(_TabularRecord):
     orthologs: str
 

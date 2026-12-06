@@ -381,3 +381,20 @@ def test_a_universe_read_twice_with_another_value_is_refused(
 
     with pytest.raises(ValueError, match=r"tm_count of PF3D7_0000002\.1"):
         facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [(4, ""), (4, "two"), (5, "NaN"), (5, "1,2")],
+)
+def test_a_threshold_column_that_is_not_a_number_is_refused_at_read(
+    tmp_path: Path, store: WireStore, column: int, value: str
+) -> None:
+    row = list(PF_ROWS[2])
+    row[column] = value
+    wire = Recorder(store)
+    read = _universe(wire, [PF], [*PF_ROWS[:2], row])
+    wire.cassette()
+
+    with pytest.raises(ValueError, match=rf"{read.key()}.*PF3D7_0000002\.1"):
+        facts_from_wire(store, PLASMO, tmp_path / "facts.sqlite")

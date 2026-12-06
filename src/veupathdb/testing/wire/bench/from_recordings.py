@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.facts import (
@@ -13,6 +13,7 @@ from veupathdb.testing.wire.bench.facts import (
     Missing,
     OrthologRead,
     Relation,
+    UniverseRecord,
 )
 from veupathdb.testing.wire.bench.inventory import Shape, shape_of
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
@@ -38,6 +39,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     StepTreeWrite,
     TabularRequest,
     TaxonParameters,
+    ThresholdColumns,
     UniverseRow,
     threshold_node,
 )
@@ -364,12 +366,27 @@ def _read(
     facts.put_leaf(call.key(), leaf)
 
 
-def _put_universe(facts: FactStore, request: SearchTabularRequest, body: bytes) -> None:
+def _universe_record(values: dict[str, str | None], key: str) -> UniverseRecord:
+    row = UniverseRow.model_validate(values)
+    try:
+        ThresholdColumns.model_validate(values)
+    except ValidationError as error:
+        message = (
+            f"exchange {key} gives transcript {row.source_id}"
+            f" a threshold column that is not a number: {error}"
+        )
+        raise ValueError(message) from error
+    return row.universe_record(values)
+
+
+def _put_universe(
+    facts: FactStore, request: SearchTabularRequest, body: bytes, key: str
+) -> None:
     organisms = TaxonParameters.model_validate(
         request.search_config.parameters
     ).organism
     records = [
-        UniverseRow.model_validate(values).universe_record(values)
+        _universe_record(values, key)
         for values in request.report_config.rows(body, UNIVERSE_COLUMNS)
     ]
     facts.put_universe(organisms, records)
@@ -419,6 +436,7 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
                 facts,
                 SearchTabularRequest.model_validate_json(body),
                 _response(store, seen.exchange),
+                seen.exchange.key(),
             )
         case shape if shape == _STEP_TABULAR:
             read = steps.ortholog_read(int(seen.slots["{id}"]))
