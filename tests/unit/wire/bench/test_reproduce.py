@@ -143,13 +143,15 @@ def test_a_wrong_recorded_count_differs(tmp_path: Path, store: WireStore) -> Non
     _read(wire, 3, BOTH, 4, 3)
     wire.cassette()
 
-    assert _verdicts(tmp_path, store)[2:] == [
+    assert _verdicts(tmp_path, store) == [
+        _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
+        _verdict(7, "leaf_count", "equal", "transcripts 5, genes 5"),
         _verdict(
             8,
             "step_count",
             "differs",
             "recorded transcripts 4, genes 3; evaluated transcripts 3, genes 3",
-        )
+        ),
     ]
 
 
@@ -158,7 +160,9 @@ def test_a_whole_read_with_other_ids_differs(tmp_path: Path, store: WireStore) -
     _read(wire, 3, [*BOTH[:2], ("PF3D7_0000000", "PF3D7_0000000.1")], 3, 3)
     wire.cassette()
 
-    assert _verdicts(tmp_path, store)[2:] == [
+    assert _verdicts(tmp_path, store) == [
+        _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
+        _verdict(7, "leaf_count", "equal", "transcripts 5, genes 5"),
         _verdict(8, "step_count", "equal", "transcripts 3, genes 3"),
         _verdict(
             8,
@@ -176,8 +180,10 @@ def test_a_partial_read_of_a_combine_gets_a_count_verdict_only(
     _read(wire, 3, BOTH[:1], 3, 3)
     wire.cassette()
 
-    assert _verdicts(tmp_path, store)[2:] == [
-        _verdict(8, "step_count", "equal", "transcripts 3, genes 3")
+    assert _verdicts(tmp_path, store) == [
+        _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
+        _verdict(7, "leaf_count", "equal", "transcripts 5, genes 5"),
+        _verdict(8, "step_count", "equal", "transcripts 3, genes 3"),
     ]
 
 
@@ -269,7 +275,8 @@ def test_an_orthologs_step_is_outside_without_a_universe(
     _read(wire, 4, VIVAX, 1, 1)
     wire.cassette()
 
-    assert _verdicts(tmp_path, store)[1:] == [
+    assert _verdicts(tmp_path, store) == [
+        _verdict(4, "leaf_count", "equal", "transcripts 1, genes 1"),
         _verdict(6, "orthologs", "outside", "record universe of Plasmodium vivax P01"),
         _verdict(6, "step_ids", "outside", "record universe of Plasmodium vivax P01"),
     ]
@@ -286,7 +293,8 @@ def test_an_orthologs_step_reproduces_over_a_read_universe(
 
     with FactStore.open(out) as facts:
         facts.put_universe("Plasmodium vivax P01")
-        assert reproduce(store, PLASMO, facts)[1:] == [
+        assert reproduce(store, PLASMO, facts) == [
+            _verdict(4, "leaf_count", "equal", "transcripts 1, genes 1"),
             _verdict(6, "orthologs", "equal", "transcripts 1, genes 1"),
             _verdict(6, "step_ids", "equal", "1 transcripts"),
         ]

@@ -135,8 +135,14 @@ def evaluate(node: Node, facts: FactStore) -> Answer | Missing:
 
 @validate_call
 def page(
-    answer: Answer, offset: NonNegativeInt, num_records: NonNegativeInt
+    answer: Answer,
+    offset: NonNegativeInt,
+    num_records: NonNegativeInt,
+    *,
+    representative_only: bool,
 ) -> list[int] | Missing:
+    if representative_only:
+        return Missing(what="representative transcript view of the answer")
     if num_records == 0:
         return []
     if answer.order is None:
