@@ -33,7 +33,7 @@ from veupathdb.testing.wire.bench.facts import Missing
 from veupathdb.testing.wire.bench.inventory import shape_of
 from veupathdb.testing.wire.bench.races import Race, RaceKind, deleted_in_flight
 from veupathdb.testing.wire.bench.shapes import field_shape
-from veupathdb.testing.wire.bench.snapshot import Snapshot
+from veupathdb.testing.wire.bench.snapshot import Admission, Snapshot
 from veupathdb.testing.wire.bench.wdk_bodies import ReportAnswer
 from veupathdb.testing.wire.idmap import IdMap, segments
 from veupathdb.testing.wire.key import FAKE_USER_ID
@@ -132,6 +132,7 @@ class AttributeTally(BaseModel):
 
 class ConformReport(BaseModel):
     snapshot: str
+    facts: str
     host: str
     judging: bool
     cassettes: int
@@ -139,6 +140,9 @@ class ConformReport(BaseModel):
     families: list[FamilyTally]
     unjudged: list[str]
     attributes: dict[str, AttributeTally] = Field(default_factory=dict)
+
+    def admission(self) -> Admission:
+        return Admission(facts=self.facts, names=self.admissible())
 
     def admissible(self) -> list[str]:
         return sorted(
@@ -541,6 +545,7 @@ def conform(
     }
     return ConformReport(
         snapshot=snapshot.manifest.sha,
+        facts=snapshot.facts.digest(),
         host=run.host,
         judging=judging,
         cassettes=cassettes,

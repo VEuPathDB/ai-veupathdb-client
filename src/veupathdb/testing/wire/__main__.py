@@ -38,7 +38,7 @@ from veupathdb.testing.wire.bench.plan import HOST, dry_run, load_plan
 from veupathdb.testing.wire.bench.races import RACES
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.bench.search_catalog import read_catalog
-from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
+from veupathdb.testing.wire.bench.snapshot import Admission, Snapshot, write_snapshot
 from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
@@ -163,21 +163,17 @@ def _facts(store: WireStore, site: str, kept: Path | None) -> Iterator[FactStore
             yield facts
 
 
-def _admitted(args: argparse.Namespace) -> list[str]:
+def _admission(args: argparse.Namespace) -> Admission | None:
     if args.admit_from is None:
-        return []
-    shown = ConformReport.model_validate_json(args.admit_from.read_bytes())
-    if shown.host != args.site:
-        message = f"the conform report at {args.admit_from} is for {shown.host}"
-        raise SystemExit(message)
-    return shown.admissible()
+        return None
+    return ConformReport.model_validate_json(args.admit_from.read_bytes()).admission()
 
 
 def _snapshot(args: argparse.Namespace) -> None:
     stores = [WireStore(wire) for wire in args.wire]
     try:
         manifest = write_snapshot(
-            stores, args.site, args.out, args.assume_build, _admitted(args)
+            stores, args.site, args.out, args.assume_build, _admission(args)
         )
     except ValueError as error:
         raise SystemExit(str(error)) from error

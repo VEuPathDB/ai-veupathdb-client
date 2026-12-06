@@ -921,12 +921,12 @@ _PF = "Plasmodium falciparum 3D7"
 _TAXON_TABULAR = f"{SERVICE}/record-types/transcript/searches/GenesByTaxon/reports"
 
 
-def _attribute_wire(root: Path, second: str | None) -> WireStore:
+def _attribute_wire(root: Path, second: str | None, first: str = "2") -> WireStore:
     store = WireStore(root)
     wire = Recorder(store)
     columns = ["gene_source_id", "source_id", "project_id", "organism", "tm_count"]
     rows = [
-        ["PF3D7_0000001", "PF3D7_0000001.1", "PlasmoDB", _PF, "2"],
+        ["PF3D7_0000001", "PF3D7_0000001.1", "PlasmoDB", _PF, first],
         ["PF3D7_0000002", "PF3D7_0000002.1", "PlasmoDB", _PF, "N/A"],
     ]
     wire.add_raw(
@@ -1079,3 +1079,36 @@ def test_an_in_flight_delete_excuses_no_other_field(tmp_path: Path) -> None:
 
     (state,) = [tally for tally in report.families if tally.family == "state"]
     assert (state.differs, state.exempt) == (1, 0)
+
+
+def test_a_snapshot_refuses_evidence_from_other_facts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _attribute_wire(tmp_path / "compared", None)
+    _attribute_wire(tmp_path / "other", None, first="9")
+    write_snapshot(
+        [WireStore(tmp_path / "compared")], PLASMO, tmp_path / "first", assume_build=72
+    )
+    shown = tmp_path / "conform.json"
+    main(
+        [
+            "conform",
+            f"--snapshot={tmp_path / 'first'}",
+            f"--wire={tmp_path / 'compared'}",
+            f"--report-out={shown}",
+        ]
+    )
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit, match="the admission evidence is for facts "):
+        main(
+            [
+                "bench-snapshot",
+                f"--wire={tmp_path / 'other'}",
+                f"--site={PLASMO}",
+                f"--out={tmp_path / 'admitting'}",
+                "--assume-build=72",
+                f"--admit-from={shown}",
+            ]
+        )
+    assert not (tmp_path / "admitting").exists()

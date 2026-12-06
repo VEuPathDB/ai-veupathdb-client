@@ -52,6 +52,13 @@ class SnapshotManifest(BaseModel):
     sha: str
 
 
+class Admission(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    facts: str
+    names: list[str]
+
+
 class _Sealed(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -329,7 +336,7 @@ def _build(
     host: str,
     root: Path,
     assume: int | None,
-    admitted: Sequence[str],
+    admission: Admission | None,
 ) -> SnapshotManifest:
     read = sorted(
         ((_input(store, host, assume), store) for store in given),
@@ -351,13 +358,19 @@ def _build(
     facts_from_wire(stores, host, root / FACTS)
     with FactStore.open(root / FACTS) as facts:
         facts_sha = facts.digest()
+    if admission is not None and admission.facts != facts_sha:
+        message = (
+            f"the admission evidence is for facts {admission.facts}, "
+            f"not the facts {facts_sha} this snapshot holds"
+        )
+        raise SnapshotRefusedError(message)
     sealed = _Sealed(
         host=host,
         build=build,
         inputs=inputs,
         keyed=len(held),
         superseded=superseded,
-        admitted=sorted(set(admitted)),
+        admitted=[] if admission is None else sorted(set(admission.names)),
         facts=facts_sha,
         keyed_store=store_sha(keyed),
         state_store=store_sha(state),
@@ -378,7 +391,7 @@ def write_snapshot(
     host: str,
     out: Path,
     assume_build: int | None = None,
-    admitted: Sequence[str] = (),
+    admission: Admission | None = None,
 ) -> SnapshotManifest:
     if out.exists():
         message = f"{out} already exists; a snapshot is written once"
@@ -386,7 +399,7 @@ def write_snapshot(
     out.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
     try:
-        manifest = _build(stores, host, scratch, assume_build, admitted)
+        manifest = _build(stores, host, scratch, assume_build, admission)
     except BaseException:
         shutil.rmtree(scratch)
         raise

@@ -22,7 +22,12 @@ from veupathdb.testing.wire.bench.answer.model import (
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, UniverseRecord
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts, RecordId
-from veupathdb.testing.wire.bench.snapshot import FACTS, Snapshot, write_snapshot
+from veupathdb.testing.wire.bench.snapshot import (
+    FACTS,
+    Admission,
+    Snapshot,
+    write_snapshot,
+)
 from veupathdb.testing.wire.bench.tree import CombineNode, IdListNode, LeafNode, Node
 
 PF3D7 = "Plasmodium falciparum 3D7"
@@ -34,14 +39,13 @@ GENE_TYPE = "GenesByGeneType"
 LENGTH = "transcript_length"
 
 
-def _opened(tmp_path: Path, admitted: list[str]) -> Iterator[Snapshot]:
-    write_snapshot(
-        [WireStore(tmp_path / "wire")],
-        PLASMO,
-        tmp_path / "snap",
-        assume_build=72,
-        admitted=admitted,
-    )
+def _opened(tmp_path: Path, admitting: list[str]) -> Iterator[Snapshot]:
+    wire = [WireStore(tmp_path / "wire")]
+    write_snapshot(wire, PLASMO, tmp_path / "bare", assume_build=72)
+    with Snapshot(tmp_path / "bare") as bare:
+        facts = bare.facts.digest()
+    admission = Admission(facts=facts, names=admitting)
+    write_snapshot(wire, PLASMO, tmp_path / "snap", 72, admission)
     with Snapshot(tmp_path / "snap") as opened:
         opened.facts.close()
         opened.facts = FactStore.open(tmp_path / "snap" / FACTS)
