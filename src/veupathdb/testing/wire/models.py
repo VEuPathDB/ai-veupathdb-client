@@ -14,6 +14,8 @@ Credential = Literal["registered", "guest", "none"]
 Method = Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 STACK = "stack"
+STEPS = "steps"
+STRATEGIES = "strategies"
 
 _CASSETTE = re.compile(r"[A-Za-z0-9@._-]+(?:/[A-Za-z0-9@._-]+)*")
 
@@ -62,6 +64,10 @@ class Exchange(BaseModel):
 
     def is_write(self) -> bool:
         return changes_user_state(self.method, self.path)
+
+    def account_create(self) -> str:
+        kind = self.path.rsplit("/", 1)[-1]
+        return kind if self.method == "POST" and kind in {STEPS, STRATEGIES} else ""
 
 
 def stored_body(body: bytes) -> tuple[str | None, bool]:

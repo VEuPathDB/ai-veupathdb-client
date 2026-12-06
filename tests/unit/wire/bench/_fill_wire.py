@@ -154,7 +154,7 @@ class Upstream:
 
 
 def budget_at(tmp_path: Path, clock: FakeClock, limits: Limits | None = None) -> Budget:
-    return Budget(tmp_path / "counter.json", clock, limits or Limits(reserve=40))
+    return Budget(tmp_path / "counter.json", clock, limits or Limits())
 
 
 def session_on(upstream: Upstream, budget: Budget) -> WdkSession:

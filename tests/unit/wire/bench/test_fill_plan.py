@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from pydantic import BaseModel, ConfigDict, TypeAdapter
@@ -40,7 +41,7 @@ from veupathdb.testing.wire.bench.plan import (
 )
 from veupathdb.testing.wire.bench.search_catalog import read_catalog
 from veupathdb.testing.wire.idmap import IdMap
-from veupathdb.testing.wire.models import Cassette
+from veupathdb.testing.wire.models import Cassette, Exchange
 
 BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
 _OBJECT: TypeAdapter[JSONObject] = TypeAdapter(JSONObject)
@@ -370,8 +371,8 @@ def test_the_ceiling_adds_the_sweeps_and_the_closing_to_the_total(
     bound = plan.run_bound()
 
     assert bound.total == plan.totals().total
-    assert bound.sweeps == plan.sweep_reserve()
     assert bound.closing == 1 + strategies
+    assert bound.reserve() == bound.sweeps + bound.closing
     assert (
         plan.totals().ceiling
         == bound.ceiling()
@@ -456,7 +457,7 @@ def test_the_sha_covers_order_and_encoding(tmp_path: Path) -> None:
     assert sha(encoded) != plan.totals().sha256
 
 
-def test_the_sweep_reserve_covers_the_largest_cassette(tmp_path: Path) -> None:
+def test_the_sweep_room_covers_the_largest_cassette(tmp_path: Path) -> None:
     plan = load_plan(_plan(tmp_path))
     creates = max(
         sum(
@@ -466,7 +467,7 @@ def test_the_sweep_reserve_covers_the_largest_cassette(tmp_path: Path) -> None:
         for c in plan.cassettes
     )
 
-    assert plan.sweep_reserve() == creates + 2
+    assert plan.run_bound().sweeps == creates
     assert creates >= 8
 
 
@@ -475,3 +476,29 @@ def test_the_catalog_file_gives_each_search_its_parameters(tmp_path: Path) -> No
     write_catalog(path, CATALOG)
 
     assert read_catalog(path).parameters == CATALOG.parameters
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kind"),
+    [
+        ("POST", f"{SERVICE}/users/1/steps", "steps"),
+        ("POST", f"{SERVICE}/users/1/strategies", "strategies"),
+        ("POST", f"{SERVICE}/users/1/steps/5/reports/standard", ""),
+        ("DELETE", f"{SERVICE}/users/1/strategies", ""),
+        ("POST", f"{SERVICE}/users/1/datasets", ""),
+    ],
+)
+def test_an_account_create_is_a_step_or_strategy_post(
+    method: Literal["POST", "DELETE"], path: str, kind: str
+) -> None:
+    exchange = Exchange(
+        seq=0,
+        host=PLASMO,
+        method=method,
+        path=path,
+        credential="registered",
+        epoch=0,
+        status=200,
+    )
+
+    assert exchange.account_create() == kind

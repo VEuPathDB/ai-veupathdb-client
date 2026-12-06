@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -26,13 +27,14 @@ from tests.unit.wire.bench._wire import SERVICE, USER, Recorder
 
 from veupathdb.testing.wire import FAKE_USER_ID, WireStore
 from veupathdb.testing.wire.__main__ import main
-from veupathdb.testing.wire.bench.fill import FillRefusedError, Limits, fill
+from veupathdb.testing.wire.bench.fill import FILL_LEFT, FillRefusedError, Limits, fill
 from veupathdb.testing.wire.bench.fill_plan import ORGANISMS
 from veupathdb.testing.wire.bench.plan import (
     DEFINITIONS,
     ORTHOLOGS,
     PLAN_PREFIX,
     SETUP,
+    Plan,
     PlanInputs,
     load_plan,
     write_inputs,
@@ -73,13 +75,14 @@ async def test_a_request_over_the_cap_is_not_sent(tmp_path: Path) -> None:
     clock = FakeClock(NIGHT)
     upstream = Upstream(clock)
     plan = pilot(tmp_path / "plan")
-    reserve = plan.sweep_reserve()
-    budget = budget_at(tmp_path, clock, Limits(cap=80, reserve=reserve))
+    reserve = plan.run_bound().reserve()
+    cap = reserve + 80
+    budget = budget_at(tmp_path, clock, Limits(cap=cap))
 
     result = await run_fill(tmp_path, upstream, budget, plan)
 
     assert "cap" in result.stopped
-    assert 80 - reserve <= len(upstream.sent) <= 80
+    assert 80 <= len(upstream.sent) <= cap
     assert budget.count() == len(upstream.sent)
     assert upstream.strategies
     assert swept_every_strategy(upstream)
@@ -204,17 +207,6 @@ async def test_outside_the_window_the_fill_refuses_to_start(tmp_path: Path) -> N
 
     with pytest.raises(FillRefusedError, match="21:00"):
         await run_fill(tmp_path, upstream, budget_at(tmp_path, clock))
-    assert upstream.sent == []
-
-
-async def test_a_reserve_smaller_than_the_plan_needs_refuses(tmp_path: Path) -> None:
-    clock = FakeClock(NIGHT)
-    upstream = Upstream(clock)
-
-    with pytest.raises(FillRefusedError, match="sweeps"):
-        await run_fill(
-            tmp_path, upstream, budget_at(tmp_path, clock, Limits(reserve=2))
-        )
     assert upstream.sent == []
 
 
@@ -421,7 +413,7 @@ def test_the_fill_command_needs_the_account_in_the_shell(
 
 
 def _left(tmp_path: Path) -> object:
-    return json.loads((tmp_path / "out" / "fill-left.json").read_text())
+    return json.loads((tmp_path / "out" / FILL_LEFT).read_text())
 
 
 async def test_a_step_sweep_that_is_refused_stays_on_the_account(
@@ -455,7 +447,7 @@ async def test_a_step_sweep_that_is_refused_stays_on_the_account(
     assert "swept" not in error
     assert error.count("answered 409") == len(refused_steps)
     assert result.remaining == refused_steps
-    assert _left(tmp_path) == {"remaining": refused_steps, "unattached": []}
+    assert _left(tmp_path) == {"remaining": refused_steps, "possible": []}
 
 
 async def test_an_interrupted_fill_reports_what_stays_on_the_account(
@@ -482,7 +474,7 @@ async def test_an_interrupted_fill_reports_what_stays_on_the_account(
     assert all(s in stderr for s in left)
     assert str(REAL_ID) not in stderr
     assert (tmp_path / "out" / "manifest.json").is_file()
-    assert _left(tmp_path) == {"remaining": left, "unattached": []}
+    assert _left(tmp_path) == {"remaining": left, "possible": []}
 
 
 async def test_a_lost_step_answer_is_named_as_a_possible_step(
@@ -510,8 +502,8 @@ async def test_a_lost_step_answer_is_named_as_a_possible_step(
     result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
 
     named = f"{first[0]} seq {first[1]}"
-    assert result.unattached == [named]
-    assert _left(tmp_path) == {"remaining": [], "unattached": [named]}
+    assert result.possible == [named]
+    assert _left(tmp_path) == {"remaining": [], "possible": [named]}
 
 
 async def test_five_refusals_in_a_row_stop_the_run_and_sweep(tmp_path: Path) -> None:
@@ -548,6 +540,7 @@ async def test_a_run_never_sends_past_the_plan_ceiling(tmp_path: Path) -> None:
 
     assert "ceiling" in result.stopped
     assert len(upstream.sent) <= plan.run_bound().ceiling()
+    assert result.possible == []
     assert upstream.sent[-1] == LISTED
     assert result.sent == len(upstream.sent) == budget.count()
 
@@ -593,4 +586,124 @@ async def test_a_broken_counter_stops_every_send_and_reports_what_stays(
     left = [f"strategies/{s}" for s in upstream.live]
     assert left
     assert result.remaining == left
-    assert _left(tmp_path) == {"remaining": left, "unattached": []}
+    assert _left(tmp_path) == {"remaining": left, "possible": []}
+
+
+def _first_create(plan: Plan, path: str, nth: int = 0) -> str:
+    found = [
+        f"{c.header.cassette} seq {e.seq}"
+        for c in plan.cassettes
+        for e in sorted(c.exchanges, key=lambda e: e.seq)
+        if e.method == "POST" and e.path.endswith(path)
+    ]
+    return found[nth]
+
+
+async def test_a_cancel_during_a_step_create_names_a_possible_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clock = FakeClock(NIGHT)
+    minted: list[int] = []
+
+    def cancelled(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if not minted and request.method == "POST" and path == f"{REAL_USER}/steps":
+            minted.append(upstream.next_id)
+            raise asyncio.CancelledError
+        return None
+
+    upstream = Upstream(clock, fail=cancelled)
+    plan = pilot(tmp_path / "plan")
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    named = _first_create(plan, "/steps")
+    assert named in capsys.readouterr().err
+    assert _left(tmp_path) == {"remaining": [], "possible": [named]}
+
+
+def _lost_strategies(count: int) -> Callable[[httpx.Request], bool]:
+    named = [strategy_named(f"tree {n:03d}") for n in range(count)]
+
+    def lost(request: httpx.Request) -> bool:
+        return any(name(request) for name in named)
+
+    return lost
+
+
+@pytest.mark.parametrize(
+    ("listed", "problem"),
+    [
+        (httpx.Response(503), "could not be read"),
+        (httpx.Response(200, json={"error": "unexpected"}), "does not parse"),
+    ],
+)
+async def test_a_lost_strategy_create_is_named_when_the_list_fails(
+    tmp_path: Path, listed: httpx.Response, problem: str
+) -> None:
+    clock = FakeClock(NIGHT)
+
+    def unlisted(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "GET" and request.url.path == f"{REAL_USER}/strategies":
+            return listed
+        return None
+
+    upstream = Upstream(clock, fail=unlisted, lost=_lost_strategies(1))
+    plan = pilot(tmp_path / "plan")
+
+    result = await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    assert result.possible == [_first_create(plan, "/strategies", 32)]
+    assert result.possible[0].startswith("bench/trees/000 ")
+    assert any(problem in e for e in result.errors)
+
+
+async def test_the_left_file_is_written_before_the_closing_pass(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(NIGHT)
+    seen: list[object] = []
+
+    def interrupted(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "GET" and request.url.path == f"{REAL_USER}/strategies":
+            seen.append(_left(tmp_path))
+            raise KeyboardInterrupt
+        return None
+
+    upstream = Upstream(clock, fail=interrupted, lost=_lost_strategies(1))
+    plan = pilot(tmp_path / "plan")
+
+    with pytest.raises(KeyboardInterrupt):
+        await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    named = _first_create(plan, "/strategies", 32)
+    assert seen == [{"remaining": [], "possible": [named]}]
+
+
+async def test_the_left_file_follows_each_closing_delete(tmp_path: Path) -> None:
+    clock = FakeClock(NIGHT)
+    listed: list[str] = []
+
+    def interrupted(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if request.method == "GET" and path == f"{REAL_USER}/strategies":
+            listed.extend(f"strategies/{s}" for s in upstream.live)
+        if listed and request.method == "DELETE" and path.endswith(listed[1]):
+            raise KeyboardInterrupt
+        return None
+
+    upstream = Upstream(clock, fail=interrupted, lost=_lost_strategies(2))
+    plan = pilot(tmp_path / "plan")
+
+    with pytest.raises(KeyboardInterrupt):
+        await run_fill(tmp_path, upstream, budget_at(tmp_path, clock), plan)
+
+    assert len(listed) == 2
+    assert _left(tmp_path) == {
+        "remaining": [listed[1]],
+        "possible": [
+            _first_create(plan, "/strategies", 32),
+            _first_create(plan, "/strategies", 33),
+        ],
+    }

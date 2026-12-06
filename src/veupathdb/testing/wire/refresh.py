@@ -207,13 +207,10 @@ class _Refreshed(BaseModel):
 Leftovers = Callable[[IdMap], list[tuple[str, str]]]
 _GONE = 404
 _SUCCESS = range(200, 300)
-_STEPS = "/steps"
-_LOST = (
-    httpx.TimeoutException,
-    httpx.NetworkError,
-    httpx.ProtocolError,
-    httpx.DecodingError,
-)
+
+
+class RequestNotSentError(httpx.TransportError):
+    pass
 
 
 def deleted(status: int) -> bool:
@@ -235,7 +232,7 @@ class CassetteRun:
         self.identity = identity
         self.leftovers = leftovers
         self.unswept: list[str] = []
-        self.unattached: list[str] = []
+        self.possible: list[str] = []
 
     def _real(self, text: str) -> str:
         text = _FAKE.sub(str(self.identity.user_id), text)
@@ -296,9 +293,11 @@ class CassetteRun:
                 body,
                 exchange.credential,
             )
-        except _LOST:
-            if exchange.method == "POST" and path.endswith(_STEPS):
-                self.unattached.append(f"{name} seq {exchange.seq}")
+        except RequestNotSentError:
+            raise
+        except BaseException:
+            if exchange.account_create():
+                self.possible.append(f"{name} seq {exchange.seq}")
             raise
         old = self.read_body(exchange.response) if exchange.response else b""
         rewritten = exchange.model_copy(update={"path": path, "query": query})
