@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 WireMode = Literal["replay", "record"]
 OPENAI_HOST = "api.openai.com"
 CONTROL = "/__wire/"
-OPENAI_REFUSAL: JSONObject = {
+_OPENAI_REFUSAL: JSONObject = {
     "error": {
         "message": "Incorrect API key provided.",
         "type": "invalid_request_error",
@@ -72,10 +72,6 @@ _ANSWERED = range(200, 300)
 def cassette_email(cassette: str) -> str:
     digest = hashlib.sha256(cassette.encode()).hexdigest()[:12]
     return f"e2e+{digest}@strategist.test"
-
-
-def fenced_in(host: str, hosts: frozenset[str], oauth_host: str) -> bool:
-    return host in hosts or host in {oauth_host, OPENAI_HOST}
 
 
 def site_hosts(sites_file: Path) -> frozenset[str]:
@@ -228,7 +224,7 @@ class WireAddon:
         self._unanswered: dict[str, list[_Unanswered]] = {}
 
     def _allowed(self, host: str) -> bool:
-        return fenced_in(host, self.hosts, self.oauth_host)
+        return host in self.hosts or host in {self.oauth_host, OPENAI_HOST}
 
     def request(self, flow: http.HTTPFlow) -> None:
         request = flow.request
@@ -446,7 +442,7 @@ class WireAddon:
         host = request.pretty_host
         path = urlsplit(request.path).path
         if host == OPENAI_HOST:
-            return json_response(401, OPENAI_REFUSAL)
+            return json_response(401, _OPENAI_REFUSAL)
         if host == self.oauth_host and path.endswith("/jwks"):
             return json_response(200, self.key.jwks())
         token = request_token(request)

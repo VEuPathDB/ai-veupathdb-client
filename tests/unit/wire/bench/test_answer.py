@@ -6,7 +6,7 @@ import jwt
 import pytest
 from mitmproxy import http
 from tests.unit.wire._flows import answer, answered_json, flow
-from tests.unit.wire.bench._wire import PLASMO, SERVICE, USER, Recorder
+from tests.unit.wire.bench._wire import PLASMO, SERVICE, TOXO, USER, Recorder
 
 from veupathdb.json_types import JSONObject
 from veupathdb.testing import QA_SITES_FILE
@@ -29,7 +29,7 @@ CATALOG = f"{SERVICE}/record-types/transcript/searches"
 BASKET = f"{USER}/baskets"
 STEPS = f"{USER}/steps"
 OAUTH = "https://auth.wire.test"
-HOSTS = frozenset({PLASMO})
+HOSTS = frozenset({PLASMO, TOXO})
 CASE = "case-1"
 OTHER = "case-2"
 
@@ -387,6 +387,9 @@ def test_the_signing_key_route_gives_a_key_the_runner_signs_with(
     made = _send(addon, "GET", CATALOG, {"cookie": f"Authorization={token}"})
 
     assert answer(made).status_code == 200
+    end = _end(addon, CASE)
+    assert isinstance(end, dict)
+    assert end["answered"] == {"keyed": 1}
 
 
 def test_an_unknown_control_route_is_a_404(addon: AnswerAddon) -> None:
@@ -480,3 +483,80 @@ def test_a_guest_token_with_a_case_claim_is_refused(addon: AnswerAddon) -> None:
         None,
         "a case claim on a guest token",
     )
+
+
+def test_a_caseless_miss_halts_every_open_case(addon: AnswerAddon) -> None:
+    _begun(addon, CASE, OTHER)
+    path = f"{CATALOG}/GenesByTaxon"
+
+    missed = _miss(_send(addon, "GET", path, None))
+    after = _send(addon, "GET", CATALOG, _token(addon, OTHER))
+
+    caseless = {
+        "case": None,
+        "method": "GET",
+        "host": PLASMO,
+        "path": path,
+        "shape": "GET /record-types/{rt}/searches/{s}",
+        "family": "keyed",
+        "reason": "unrecorded key",
+    }
+    assert missed == {"benchMiss": True, **caseless}
+    unattributed = {**caseless, "reason": "unattributed: unrecorded key"}
+    assert _end(addon, CASE) == {
+        "case": CASE,
+        "misses": [{**unattributed, "case": CASE}],
+        "halted": 0,
+        "answered": {},
+    }
+    assert answer(after).status_code == 418
+    assert _end(addon, OTHER) == {
+        "case": OTHER,
+        "misses": [{**unattributed, "case": OTHER}],
+        "halted": 1,
+        "answered": {},
+    }
+    health = answered_json(_control(addon, "GET", "health"))
+    assert isinstance(health, dict)
+    assert health["caseless"] == [caseless]
+
+
+def test_a_case_miss_halts_no_other_case(addon: AnswerAddon) -> None:
+    _begun(addon, CASE, OTHER)
+
+    _send(addon, "GET", CATALOG, _token(addon, "never-begun"))
+
+    assert answer(_send(addon, "GET", CATALOG, _token(addon, CASE))).status_code == (
+        200
+    )
+
+
+def test_a_site_outside_the_snapshot_is_a_miss_before_routing(
+    addon: AnswerAddon,
+) -> None:
+    _begun(addon, CASE)
+    path = "/toxo.qa/service/record-types/transcript/searches"
+
+    missed = _miss(_send(addon, "GET", path, _token(addon, CASE), host=TOXO))
+
+    assert missed == {
+        "benchMiss": True,
+        "case": CASE,
+        "method": "GET",
+        "host": TOXO,
+        "path": path,
+        "shape": "GET /record-types/{rt}/searches",
+        "family": None,
+        "reason": "host outside the snapshot",
+    }
+    assert answer(_send(addon, "GET", CATALOG, _token(addon, CASE))).status_code == (
+        418
+    )
+
+
+def test_the_openai_host_is_a_host_miss(addon: AnswerAddon) -> None:
+    made = _send(addon, "POST", "/v1/responses", None, b"{}", host="api.openai.com")
+
+    missed = _miss(made)
+    assert isinstance(missed, dict)
+    assert (missed["host"], missed["reason"]) == ("api.openai.com", "host")

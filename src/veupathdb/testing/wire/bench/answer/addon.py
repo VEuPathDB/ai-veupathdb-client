@@ -11,11 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from veupathdb.json_types import JSONObject
 from veupathdb.settings import DEFAULT_OAUTH_URL
 from veupathdb.testing.wire.addon import (
-    OPENAI_HOST,
-    OPENAI_REFUSAL,
     cassette_email,
     current_user,
-    fenced_in,
     is_current_user,
     json_response,
     recorded_response,
@@ -39,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 CONTROL = "/__bench/"
 _HALTED = "halted"
+_OUTSIDE = "host outside the snapshot"
 
 
 class BenchMiss(BaseModel):
@@ -133,7 +131,7 @@ class AnswerAddon:
 
     def request(self, flow: http.HTTPFlow) -> None:
         request = flow.request
-        allowed = fenced_in(request.pretty_host, self.hosts, self.oauth_host)
+        allowed = request.pretty_host in self.hosts | {self.oauth_host}
         if request.path.startswith(CONTROL) and not allowed:
             flow.response = self._control(request)
             return
@@ -219,12 +217,18 @@ class AnswerAddon:
     ) -> http.Response:
         miss = self._miss(request, case, family, reason)
         self._caseless.append(miss)
+        if case is None:
+            unattributed = f"unattributed: {reason}"
+            for open_case in self._cases.values():
+                open_case.misses.append(
+                    miss.model_copy(
+                        update={"case": open_case.state.case, "reason": unattributed}
+                    )
+                )
         return _refusal(miss)
 
     def _answer(self, flow_request: http.Request) -> http.Response:
         request = _request(flow_request)
-        if request.host == OPENAI_HOST:
-            return json_response(401, OPENAI_REFUSAL)
         if request.host == self.oauth_host and request.path.endswith("/jwks"):
             return json_response(200, self.key.jwks())
         token = request_token(flow_request)
@@ -247,6 +251,8 @@ class AnswerAddon:
         return self._in_case(request, case)
 
     def _without_case(self, request: AnswerRequest) -> http.Response:
+        if request.host != self.snapshot.manifest.host:
+            return self._caseless_miss(request, None, None, _OUTSIDE)
         family = family_of(request)
         if family != "keyed":
             return self._caseless_miss(
@@ -263,6 +269,8 @@ class AnswerAddon:
         if case.misses:
             case.halted += 1
             return _refusal(self._miss(request, name, family, _HALTED))
+        if request.host != self.snapshot.manifest.host:
+            return self._halt(case, self._miss(request, name, None, _OUTSIDE))
         if is_current_user(request.method, request.path):
             return json_response(200, current_user(cassette_email(name)))
         if family is None:
