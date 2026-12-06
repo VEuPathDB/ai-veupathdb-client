@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page
+from veupathdb.testing.wire.bench.evaluate import Answer, evaluate, page, unordered
 from veupathdb.testing.wire.bench.facts import FactStore, Missing
 from veupathdb.testing.wire.bench.from_recordings import (
     StepKind,
@@ -19,10 +19,8 @@ from veupathdb.testing.wire.bench.from_recordings import (
 )
 from veupathdb.testing.wire.bench.records import Counts
 from veupathdb.testing.wire.bench.tree import (
-    CombineNode,
     LeafNode,
     Node,
-    OrthologNode,
     ThresholdNode,
 )
 from veupathdb.testing.wire.bench.wdk_bodies import Pagination, ReportAnswer
@@ -118,22 +116,6 @@ def _ids(recorded: ReportAnswer, answer: Answer, facts: FactStore) -> _Judged:
     return _Judged(outcome="differs", detail=detail)
 
 
-def computed(node: Node | Missing) -> bool:
-    match node:
-        case CombineNode() | OrthologNode():
-            return True
-        case _:
-            return False
-
-
-def _unordered(node: Node | Missing) -> Missing:
-    match node:
-        case LeafNode(key=key):
-            return Missing(what=f"record order of leaf {key}")
-        case _:
-            return Missing(what="record order of the answer")
-
-
 def page_of(
     report: StepReport, answer: Answer, window: Pagination
 ) -> list[int] | Missing:
@@ -143,7 +125,7 @@ def page_of(
     if request.representative_only():
         return Missing(what="representative transcript view of the answer")
     if answer.order is None:
-        return _unordered(report.tree)
+        return unordered(report.tree)
     return page(answer.order, window.offset, window.num_records)
 
 

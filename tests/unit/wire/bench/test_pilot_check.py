@@ -105,11 +105,11 @@ def test_a_differing_tree_differs_and_the_pilot_is_not_clean(tmp_path: Path) -> 
 
 def test_the_order_lines_count_whole_reads_and_pages_apart(tmp_path: Path) -> None:
     assert _order(_report(tmp_path / "a", CLEAN).lines()) == [
-        f"order of whole reads {RULE}: 1 match, 0 mismatch, 2 uninformative",
+        f"order of whole reads {RULE}: 2 match, 0 mismatch, 2 uninformative",
         f"order of pages {RULE}: 1 match, 0 mismatch, 0 uninformative",
     ]
     assert _order(_report(tmp_path / "b", (EQUAL, DIFFERING)).lines()) == [
-        f"order of whole reads {RULE}: 1 match, 1 mismatch, 0 uninformative",
+        f"order of whole reads {RULE}: 2 match, 1 mismatch, 0 uninformative",
         f"order of pages {RULE}: 1 match, 1 mismatch, 0 uninformative",
     ]
 
@@ -122,7 +122,7 @@ def test_a_reversed_order_with_an_empty_page_never_matches(tmp_path: Path) -> No
     lines = _report(tmp_path, (reversed_tree,)).lines()
 
     assert _order(lines) == [
-        f"order of whole reads {RULE}: 0 match, 1 mismatch, 0 uninformative",
+        f"order of whole reads {RULE}: 1 match, 1 mismatch, 0 uninformative",
         f"order of pages {RULE}: 0 match, 0 mismatch, 1 uninformative",
     ]
 
@@ -336,5 +336,5 @@ def test_a_whole_read_is_ordered_against_the_records_qa_returned(
     lines = _report(tmp_path, (short,)).lines()
 
     assert _order(lines)[0] == (
-        f"order of whole reads {RULE}: 2 match, 0 mismatch, 0 uninformative"
+        f"order of whole reads {RULE}: 3 match, 0 mismatch, 0 uninformative"
     )

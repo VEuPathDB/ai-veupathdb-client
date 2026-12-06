@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from veupathdb.json_types import JSONObject
-from veupathdb.testing.wire.bench.inventory import Shape, shape_of
+from veupathdb.testing.wire.bench.inventory import Shape, shape_of, slots_of
 from veupathdb.testing.wire.bench.snapshot import Snapshot
 from veupathdb.testing.wire.key import exchange_key
 
@@ -33,6 +33,9 @@ class AnswerRequest(BaseModel):
 
     def shape(self) -> Shape:
         return shape_of(self.method, self.path)
+
+    def slots(self) -> dict[str, str]:
+        return slots_of(self.path, self.shape())
 
 
 class Answered(BaseModel):

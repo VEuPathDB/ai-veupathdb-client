@@ -6,14 +6,13 @@ from typing import Literal
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.evaluate import Answer, unread_pair
+from veupathdb.testing.wire.bench.evaluate import Answer, computed, unread_pair
 from veupathdb.testing.wire.bench.facts import FactStore, Missing, OrthologRead
 from veupathdb.testing.wire.bench.fill import FILL_LEFT, FillLeft
 from veupathdb.testing.wire.bench.plan import Plan
 from veupathdb.testing.wire.bench.reproduce import (
     EvaluatedReport,
     Verdict,
-    computed,
     evaluated_reports,
     page_of,
     recorded_ids,

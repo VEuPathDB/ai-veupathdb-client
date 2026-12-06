@@ -149,12 +149,24 @@ def _set(node: Node, facts: FactStore) -> FrozenBitMap | Missing:
             return _threshold_bits(node, facts)
 
 
-def _order(node: Node, bits: FrozenBitMap, facts: FactStore) -> list[int] | None:
+def computed(node: Node | Missing) -> bool:
     match node:
-        case CombineNode() | OrthologNode():
-            return facts.index.primary_key_order(bits)
+        case CombineNode() | OrthologNode() | ThresholdNode():
+            return True
         case _:
-            return None
+            return False
+
+
+def unordered(node: Node | Missing) -> Missing:
+    match node:
+        case LeafNode(key=key):
+            return Missing(what=f"record order of leaf {key}")
+        case _:
+            return Missing(what="record order of the answer")
+
+
+def _order(node: Node, bits: FrozenBitMap, facts: FactStore) -> list[int] | None:
+    return facts.index.primary_key_order(bits) if computed(node) else None
 
 
 def evaluate(node: Node, facts: FactStore) -> Answer | Missing:

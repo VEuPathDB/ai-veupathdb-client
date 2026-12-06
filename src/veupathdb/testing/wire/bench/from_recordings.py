@@ -15,12 +15,11 @@ from veupathdb.testing.wire.bench.facts import (
     Relation,
     UniverseRecord,
 )
-from veupathdb.testing.wire.bench.inventory import Shape, shape_of
+from veupathdb.testing.wire.bench.inventory import Shape, shape_of, slots_of
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.tree import (
     THRESHOLD_COLUMNS,
     CombineNode,
-    LeafNode,
     Node,
     OrthologNode,
     column_value,
@@ -43,6 +42,7 @@ from veupathdb.testing.wire.bench.wdk_bodies import (
     TabularRequest,
     TaxonParameters,
     UniverseRow,
+    search_node,
     threshold_node,
 )
 from veupathdb.testing.wire.models import Cassette, Exchange
@@ -125,14 +125,9 @@ def _all_seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
         if exchange.host != site_host:
             continue
         shape = shape_of(exchange.method, exchange.path)
-        names = shape.template.strip("/").split("/")
-        values = exchange.path.strip("/").split("/")[-len(names) :]
-        slots = {
-            name: value
-            for name, value in zip(names, values, strict=True)
-            if name.startswith("{")
-        }
-        yield _Seen(exchange=exchange, shape=shape, slots=slots)
+        yield _Seen(
+            exchange=exchange, shape=shape, slots=slots_of(exchange.path, shape)
+        )
 
 
 def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
@@ -304,8 +299,7 @@ class _Steps:
         call = self._call_of(spec)
         if isinstance(call, Missing):
             return call
-        threshold = threshold_node(spec.search, spec.parameters)
-        return LeafNode(key=call.key()) if threshold is None else threshold
+        return search_node(call.record_type, call.search, call.parameters)
 
     def _combine(self, step: int, spec: _Step) -> Node | Missing:
         primary, secondary = self._inputs.get(step, (None, None))

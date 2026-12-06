@@ -84,6 +84,16 @@ def shape_of(method: str, path: str) -> Shape:
     return Shape(method=method, template=_template(stripped))
 
 
+def slots_of(path: str, shape: Shape) -> dict[str, str]:
+    names = shape.template.strip("/").split("/")
+    values = path.strip("/").split("/")[-len(names) :]
+    return {
+        name: value
+        for name, value in zip(names, values, strict=True)
+        if name.startswith("{")
+    }
+
+
 def tally(store: WireStore) -> dict[Shape, int]:
     return dict(
         Counter(

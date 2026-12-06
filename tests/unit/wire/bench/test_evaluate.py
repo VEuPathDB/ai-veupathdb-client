@@ -436,8 +436,29 @@ def test_a_threshold_keeps_the_transcripts_inside_its_bounds(store: FactStore) -
     assert answer == Answer(
         bits=FrozenBitMap([at["G1.2"], at["G2.1"]]),
         counts=Counts(total=2, display=2),
-        order=None,
+        order=[at["G1.2"], at["G2.1"]],
     )
+
+
+def test_a_threshold_pages_in_primary_key_order(store: FactStore) -> None:
+    store.put_universe(
+        [_TOXO],
+        [
+            UniverseRecord(
+                id=RecordId(gene=gene, transcript=transcript, project="ToxoDB"),
+                organism=_TOXO,
+                attributes={"tm_count": "3"},
+            )
+            for gene, transcript in (("G2", "G2.1"), ("G10", "G10.1"), ("G1", "G1.1"))
+        ],
+    )
+    answer = evaluate(_threshold("tm_count", "1", "5"), store)
+    assert type(answer) is Answer
+    assert answer.order == [
+        _index(store, "G1.1"),
+        _index(store, "G10.1"),
+        _index(store, "G2.1"),
+    ]
 
 
 def test_a_null_value_never_matches(store: FactStore) -> None:
