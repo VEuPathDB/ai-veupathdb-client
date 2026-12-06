@@ -6,7 +6,7 @@ import json
 from pydantic import BaseModel, ConfigDict
 
 from veupathdb.json_types import JSONValue
-from veupathdb.testing.wire.models import Cassette, Exchange
+from veupathdb.testing.wire.models import STRATEGIES, Cassette, Exchange
 from veupathdb.testing.wire.store import WireStore
 
 HOST = "qa.plasmodb.org"
@@ -24,11 +24,8 @@ DEFINITIONS = "bench/setup/1-definitions"
 ORTHOLOGS = "GenesByOrthologs"
 PLAN_PREFIX = "strategist-bench-fill "
 SESSION_REQUESTS = 5
-CLOSING_REQUESTS = 2
 
 _PLAN = "plan.json"
-_CREATED = ("/steps", "/strategies")
-_STRATEGIES = "/strategies"
 
 
 class PlanInputs(BaseModel):
@@ -51,8 +48,11 @@ class RunBound(BaseModel):
     sweeps: int
     closing: int
 
+    def reserve(self) -> int:
+        return self.sweeps + self.closing
+
     def ceiling(self) -> int:
-        return self.total + self.sweeps + self.closing
+        return self.total + self.reserve()
 
 
 class PlanTotals(BaseModel):
@@ -75,10 +75,6 @@ class PlanTotals(BaseModel):
 
 def plan_class(cassette: str) -> str:
     return cassette.split("/")[1]
-
-
-def _creates(exchange: Exchange) -> bool:
-    return exchange.method == "POST" and exchange.path.endswith(_CREATED)
 
 
 def _canonical(exchange: Exchange, bodies: dict[str, bytes]) -> JSONValue:
@@ -108,21 +104,15 @@ class Plan(BaseModel):
     def read_body(self, sha: str) -> bytes:
         return self.bodies[sha]
 
-    def sweep_reserve(self) -> int:
-        creates = [
-            sum(_creates(exchange) for exchange in cassette.exchanges)
+    def run_bound(self) -> RunBound:
+        kinds = [
+            [exchange.account_create() for exchange in cassette.exchanges]
             for cassette in self.cassettes
         ]
-        return max(creates, default=0) + CLOSING_REQUESTS
-
-    def run_bound(self) -> RunBound:
-        strategies = sum(
-            exchange.method == "POST" and exchange.path.endswith(_STRATEGIES)
-            for cassette in self.cassettes
-            for exchange in cassette.exchanges
-        )
         return RunBound(
-            total=self._total(), sweeps=self.sweep_reserve(), closing=1 + strategies
+            total=self._total(),
+            sweeps=max((sum(map(bool, made)) for made in kinds), default=0),
+            closing=1 + sum(made.count(STRATEGIES) for made in kinds),
         )
 
     def _classes(self) -> dict[str, int]:

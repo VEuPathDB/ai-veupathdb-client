@@ -7,7 +7,7 @@ from pyroaring import FrozenBitMap
 
 from veupathdb.testing.wire.bench.evaluate import UNORDERED, unread_pair
 from veupathdb.testing.wire.bench.facts import FactStore, Missing, OrthologRead
-from veupathdb.testing.wire.bench.fill import _LEFT, _Left
+from veupathdb.testing.wire.bench.fill import FILL_LEFT, FillLeft
 from veupathdb.testing.wire.bench.records import RecordId
 from veupathdb.testing.wire.bench.reproduce import (
     EvaluatedReport,
@@ -55,14 +55,14 @@ class PilotReport(BaseModel, frozen=True):
     verdicts: list[Verdict]
     page_rule: PageRule
     self_pairs: list[SelfPair]
-    left: _Left | None
+    left: FillLeft | None
 
     def _left_lines(self) -> list[str]:
         if self.left is None:
             return []
         return [
             f"fill-left remaining: {', '.join(self.left.remaining) or 'nothing'}",
-            f"fill-left unattached: {', '.join(self.left.unattached) or 'none'}",
+            f"fill-left possible leftovers: {', '.join(self.left.possible) or 'none'}",
         ]
 
     def problems(self) -> list[str]:
@@ -84,9 +84,9 @@ class PilotReport(BaseModel, frozen=True):
         ]
         if self.left is not None and self.left.remaining:
             problems.append(f"the fill left {len(self.left.remaining)} on the account")
-        if self.left is not None and self.left.unattached:
+        if self.left is not None and self.left.possible:
             problems.append(
-                f"the fill left {len(self.left.unattached)} possible unattached steps"
+                f"the fill left {len(self.left.possible)} possible leftovers"
             )
         return problems
 
@@ -162,9 +162,9 @@ def _self_pairs(facts: FactStore) -> list[SelfPair]:
     return pairs
 
 
-def _left(root: Path) -> _Left | None:
-    path = root / _LEFT
-    return _Left.model_validate_json(path.read_text()) if path.is_file() else None
+def _left(root: Path) -> FillLeft | None:
+    path = root / FILL_LEFT
+    return FillLeft.model_validate_json(path.read_text()) if path.is_file() else None
 
 
 def pilot_check(store: WireStore, site_host: str, facts: FactStore) -> PilotReport:

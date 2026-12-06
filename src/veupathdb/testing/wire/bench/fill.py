@@ -34,10 +34,11 @@ from veupathdb.testing.wire.bench.plan import (
 )
 from veupathdb.testing.wire.idmap import IdMap
 from veupathdb.testing.wire.key import FAKE_USER_ID
-from veupathdb.testing.wire.models import Cassette
+from veupathdb.testing.wire.models import STRATEGIES, Cassette
 from veupathdb.testing.wire.redact import Identity
 from veupathdb.testing.wire.refresh import (
     CassetteRun,
+    RequestNotSentError,
     UnsafeRequestError,
     WdkSession,
     deleted,
@@ -54,11 +55,11 @@ _SERVER_ERROR = 500
 _REFUSED = range(400, 500)
 _OK = 200
 _ROLLING = timedelta(hours=24)
-_LEFT = "fill-left.json"
-_STRATEGY = "strategies/"
+FILL_LEFT = "fill-left.json"
+_STRATEGY = f"{STRATEGIES}/"
 
 
-class BudgetStop(httpx.TransportError):
+class BudgetStopError(RequestNotSentError):
     pass
 
 
@@ -91,7 +92,6 @@ class SystemClock:
 class Limits(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    reserve: int
     cap: int = 10_000
     gap_seconds: float = 0.25
     failures: int = 3
@@ -165,10 +165,10 @@ class Budget:
     def _stop(self, reason: str) -> None:
         self.stopped = self.stopped or reason
 
-    def _broke(self, error: OSError | ValidationError) -> BudgetStop:
+    def _broke(self, error: OSError | ValidationError) -> BudgetStopError:
         self._broken = f"the request counter failed: {error}"
         self._stop(self._broken)
-        return BudgetStop(self._broken)
+        return BudgetStopError(self._broken)
 
     def _held_back(self, method: str) -> int:
         if self._closing:
@@ -184,14 +184,14 @@ class Budget:
             counted = self.count()
         except (OSError, ValidationError) as error:
             raise self._broke(error) from error
-        room = self.limits.cap - (0 if self._sweeping(method) else self.limits.reserve)
-        if counted >= room:
+        held_back = self._held_back(method)
+        if counted >= self.limits.cap - held_back:
             self._stop(f"the cap of {self.limits.cap} requests in 24 hours is reached")
-            raise BudgetStop(self.stopped)
+            raise BudgetStopError(self.stopped)
         ceiling = self.bound.ceiling()
-        if self.sent >= ceiling - self._held_back(method):
+        if self.sent >= ceiling - held_back:
             self._stop(f"the run reached its ceiling of {ceiling} requests")
-            raise BudgetStop(self.stopped)
+            raise BudgetStopError(self.stopped)
 
     def _count_one(self, at: datetime) -> None:
         written = self.path.with_suffix(".tmp")
@@ -206,14 +206,14 @@ class Budget:
     async def admit(self, method: str) -> None:
         if not self._held:
             message = "the budget lock is not held"
-            raise BudgetStop(message)
+            raise BudgetStopError(message)
         if self._broken:
-            raise BudgetStop(self._broken)
+            raise BudgetStopError(self._broken)
         self._room(method)
         if not self.window_open():
             self._stop("the off-hours window closed")
         if self.stopped and not self._sweeping(method):
-            raise BudgetStop(self.stopped)
+            raise BudgetStopError(self.stopped)
         if self._last is not None:
             waited = (self.clock.now() - self._last).total_seconds()
             if waited < self.limits.gap_seconds:
@@ -283,14 +283,14 @@ class FillResult(BaseModel):
     stopped: str
     sent: int
     remaining: list[str] = Field(default_factory=list)
-    unattached: list[str] = Field(default_factory=list)
+    possible: list[str] = Field(default_factory=list)
 
 
-class _Left(BaseModel):
+class FillLeft(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     remaining: list[str] = Field(default_factory=list)
-    unattached: list[str] = Field(default_factory=list)
+    possible: list[str] = Field(default_factory=list)
 
 
 class _Parameter(BaseModel):
@@ -377,20 +377,6 @@ def _refuse(plan: Plan, budget: Budget, approved_sha: str) -> None:
     if names != [SETUP, DEFINITIONS]:
         message = f"the plan does not start with {SETUP} and {DEFINITIONS}"
         raise FillRefusedError(message)
-    if budget.limits.reserve < plan.sweep_reserve():
-        message = (
-            f"the budget keeps {budget.limits.reserve} requests for sweeps, "
-            f"the plan needs {plan.sweep_reserve()}"
-        )
-        raise FillRefusedError(message)
-
-
-class _Closing(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    listed: bool
-    errors: list[str] = Field(default_factory=list)
-    remaining: list[str] = Field(default_factory=list)
 
 
 class _Played:
@@ -410,31 +396,73 @@ class _Played:
         self.errors.extend([result.error] if result.error else [])
         return result.cassette
 
+    def _unswept(self, *, strategies: bool) -> list[str]:
+        unswept = [_on_account(path) for path in self.run.unswept]
+        return [p for p in unswept if p.startswith(_STRATEGY) is strategies]
+
+    def _left(self, strategies: list[str]) -> FillLeft:
+        steps = self._unswept(strategies=False)
+        left = FillLeft(
+            remaining=list(dict.fromkeys([*strategies, *steps])),
+            possible=self.run.possible,
+        )
+        write_left(self.out, left)
+        return left
+
     async def finished(self, inputs: PlanInputs, problem: str) -> FillResult:
         identity = self.run.identity
-        closing = await _closed(self.session, self.budget, inputs, identity)
-        unswept = [_on_account(path) for path in self.run.unswept]
-        strategies = [p for p in unswept if p.startswith(_STRATEGY)]
-        left = _Left(
-            remaining=list(
-                dict.fromkeys(
-                    [
-                        *(closing.remaining if closing.listed else strategies),
-                        *(p for p in unswept if not p.startswith(_STRATEGY)),
-                    ]
-                )
-            ),
-            unattached=self.run.unattached,
-        )
-        _record(self.out, left)
+        self.out.root.mkdir(parents=True, exist_ok=True)
+        self.out.write_manifest()
+        self._left(self._unswept(strategies=True))
+        left = await self._closed(inputs, identity)
         return FillResult(
             cassettes=self.cassettes,
-            errors=[_fake(e, identity) for e in [*self.errors, *closing.errors]],
+            errors=[_fake(e, identity) for e in self.errors],
             stopped=_fake(self.budget.stopped or problem, identity),
             sent=self.budget.sent,
             remaining=left.remaining,
-            unattached=left.unattached,
+            possible=left.possible,
         )
+
+    async def _listed(self, inputs: PlanInputs, path: str) -> list[_Listed] | None:
+        try:
+            listed = await self.session.read(inputs.host, path)
+        except (httpx.HTTPError, UnsafeRequestError) as error:
+            self.errors.append(f"the account's strategies could not be read: {error}")
+            return None
+        if not listed.is_success:
+            self.errors.append(
+                f"the account's strategies could not be read: "
+                f"it answered {listed.status_code}"
+            )
+            return None
+        try:
+            return _LISTED.validate_json(listed.content)
+        except ValidationError:
+            self.errors.append("the account's strategies answer does not parse")
+            return None
+
+    async def _closed(self, inputs: PlanInputs, identity: Identity) -> FillLeft:
+        self.budget.close_out()
+        user = f"{inputs.service}/users/{identity.user_id}"
+        listed = await self._listed(inputs, f"{user}/{STRATEGIES}")
+        if listed is None:
+            return self._left(self._unswept(strategies=True))
+        pending = [
+            f"{_STRATEGY}{s.strategyId}"
+            for s in listed
+            if s.name.startswith(PLAN_PREFIX)
+        ]
+        left = self._left(pending)
+        for strategy in list(pending):
+            try:
+                status = await self.session.sweep(inputs.host, f"{user}/{strategy}")
+            except httpx.HTTPError, UnsafeRequestError:
+                status = 0
+            if deleted(status):
+                pending.remove(strategy)
+                left = self._left(pending)
+        return left
 
 
 async def _checked_setup(plan: Plan, played: _Played) -> str:
@@ -467,34 +495,9 @@ async def _replayed(plan: Plan, played: _Played) -> str:
     return ""
 
 
-async def _closed(
-    session: WdkSession, budget: Budget, inputs: PlanInputs, identity: Identity
-) -> _Closing:
-    budget.close_out()
-    path = f"{inputs.service}/users/{identity.user_id}/strategies"
-    try:
-        listed = await session.read(inputs.host, path)
-    except (httpx.HTTPError, UnsafeRequestError) as error:
-        message = f"the account's strategies could not be read: {error}"
-        return _Closing(listed=False, errors=[message])
-    try:
-        strategies = _LISTED.validate_json(listed.content)
-    except ValidationError:
-        message = (
-            f"the account's strategies answer ({listed.status_code}) does not parse"
-        )
-        return _Closing(listed=False, errors=[message])
-    remaining: list[str] = []
-    for strategy in strategies:
-        if not strategy.name.startswith(PLAN_PREFIX):
-            continue
-        try:
-            status = await session.sweep(inputs.host, f"{path}/{strategy.strategyId}")
-        except httpx.HTTPError, UnsafeRequestError:
-            status = 0
-        if not deleted(status):
-            remaining.append(f"{_STRATEGY}{strategy.strategyId}")
-    return _Closing(listed=True, remaining=remaining)
+def write_left(out: WireStore, left: FillLeft) -> None:
+    out.root.mkdir(parents=True, exist_ok=True)
+    (out.root / FILL_LEFT).write_text(left.model_dump_json(indent=2) + "\n")
 
 
 def _on_account(path: str) -> str:
@@ -505,23 +508,19 @@ def _fake(text: str, identity: Identity) -> str:
     return re.sub(rf"(?<!\d){identity.user_id}(?!\d)", str(FAKE_USER_ID), text)
 
 
-def _record(out: WireStore, left: _Left) -> None:
-    out.root.mkdir(parents=True, exist_ok=True)
-    out.write_manifest()
-    (out.root / _LEFT).write_text(left.model_dump_json(indent=2) + "\n")
-
-
 def _interrupted(result: FillResult) -> str:
     remaining = ", ".join(result.remaining) or "nothing"
-    unattached = ", ".join(result.unattached) or "none"
+    possible = ", ".join(result.possible) or "none"
     return (
         f"the fill was interrupted; left on the account: {remaining}; "
-        f"possible unattached steps: {unattached}\n"
+        f"possible leftovers: {possible}\n"
     )
 
 
 def _not_signed_in(out: WireStore, budget: Budget, stopped: str) -> FillResult:
-    _record(out, _Left())
+    out.root.mkdir(parents=True, exist_ok=True)
+    out.write_manifest()
+    write_left(out, FillLeft())
     return FillResult(
         cassettes=0, errors=[], stopped=budget.stopped or stopped, sent=budget.sent
     )

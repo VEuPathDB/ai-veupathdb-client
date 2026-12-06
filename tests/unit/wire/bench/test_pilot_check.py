@@ -16,7 +16,7 @@ from tests.unit.wire.bench._wire import PLASMO
 
 from veupathdb.testing.wire.__main__ import main
 from veupathdb.testing.wire.bench.facts import FactStore
-from veupathdb.testing.wire.bench.fill import _Left
+from veupathdb.testing.wire.bench.fill import FillLeft
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.pilot_check import PilotReport, pilot_check
 
@@ -28,7 +28,7 @@ CUT = f"ortholog read cut: {PF} -> {PV} syntenic=yes"
 def _report(
     tmp_path: Path,
     trees: Sequence[PilotTree],
-    left: _Left | None = None,
+    left: FillLeft | None = None,
     dropped: Sequence[str] = (),
 ) -> PilotReport:
     store = pilot_store(tmp_path, trees, left, dropped)
@@ -68,7 +68,7 @@ def test_an_equal_tree_is_equal_in_ids_and_counts(tmp_path: Path) -> None:
 
 
 def test_a_pilot_of_equal_answers_is_clean(tmp_path: Path) -> None:
-    report = _report(tmp_path, CLEAN, _Left())
+    report = _report(tmp_path, CLEAN, FillLeft())
 
     assert report.problems() == []
     assert report.lines()[-1] == "pilot clean"
@@ -159,22 +159,22 @@ def test_a_tree_over_a_cut_pair_is_outside_with_the_cut_reason(
 
 
 def test_leftovers_are_printed_and_the_pilot_is_not_clean(tmp_path: Path) -> None:
-    left = _Left(remaining=["strategies/5003"], unattached=["bench/trees/000 seq 2"])
+    left = FillLeft(remaining=["strategies/5003"], possible=["bench/trees/000 seq 2"])
     report = _report(tmp_path, CLEAN, left)
 
     lines = report.lines()
     assert "fill-left remaining: strategies/5003" in lines
-    assert "fill-left unattached: bench/trees/000 seq 2" in lines
+    assert "fill-left possible leftovers: bench/trees/000 seq 2" in lines
     assert report.problems() == [
         "the fill left 1 on the account",
-        "the fill left 1 possible unattached steps",
+        "the fill left 1 possible leftovers",
     ]
 
 
 def test_the_command_checks_a_clean_pilot(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = pilot_store(tmp_path, CLEAN, _Left())
+    store = pilot_store(tmp_path, CLEAN, FillLeft())
     facts = tmp_path / "kept.sqlite"
 
     main(
@@ -198,7 +198,7 @@ def test_the_command_checks_a_clean_pilot(
 def test_the_command_exits_non_zero_on_leftovers(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = pilot_store(tmp_path, CLEAN, _Left(remaining=["strategies/5003"]))
+    store = pilot_store(tmp_path, CLEAN, FillLeft(remaining=["strategies/5003"]))
 
     with pytest.raises(SystemExit) as stopped:
         main(["bench-pilot-check", "--wire", str(store.root), "--site", PLASMO])

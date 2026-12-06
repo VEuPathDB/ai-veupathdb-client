@@ -16,7 +16,7 @@ from tests.unit.wire.bench._wire import PLASMO, SERVICE
 
 from veupathdb.testing.wire.bench.fill import (
     BudgetBusyError,
-    BudgetStop,
+    BudgetStopError,
     BudgetTransport,
     Limits,
 )
@@ -36,16 +36,16 @@ async def test_the_counter_survives_a_restart(tmp_path: Path) -> None:
 
 async def test_the_cap_holds_across_two_budgets_on_one_file(tmp_path: Path) -> None:
     clock = FakeClock(NIGHT)
-    limits = Limits(cap=3, reserve=0)
+    limits = Limits(cap=3)
     first = budget_at(tmp_path, clock, limits)
     second = budget_at(tmp_path, clock, limits)
     for budget in (first, second, first):
         with budget.hold():
             await budget.admit("GET")
 
-    with second.hold(), pytest.raises(BudgetStop, match="cap"):
+    with second.hold(), pytest.raises(BudgetStopError, match="cap"):
         await second.admit("GET")
-    with first.hold(), pytest.raises(BudgetStop, match="cap"):
+    with first.hold(), pytest.raises(BudgetStopError, match="cap"):
         await first.admit("DELETE")
     assert second.count() == 3
 
@@ -65,19 +65,29 @@ async def test_a_second_budget_waits_for_none_while_the_first_holds(
 async def test_a_budget_not_held_sends_nothing(tmp_path: Path) -> None:
     budget = budget_at(tmp_path, FakeClock(NIGHT))
 
-    with pytest.raises(BudgetStop, match="lock"):
+    with pytest.raises(BudgetStopError, match="lock"):
         await budget.admit("GET")
     assert budget.count() == 0
 
 
-async def test_the_reserve_keeps_room_for_a_sweep(tmp_path: Path) -> None:
+async def test_the_cap_keeps_the_plan_room_for_sweeps_and_the_closing(
+    tmp_path: Path,
+) -> None:
     clock = FakeClock(NIGHT)
-    budget = budget_at(tmp_path, clock, Limits(cap=2, reserve=1))
+    budget = budget_at(tmp_path, clock, Limits(cap=4))
+    budget.bound = RunBound(total=100, sweeps=1, closing=1)
     with budget.hold():
         await budget.admit("GET")
-        with pytest.raises(BudgetStop, match="cap"):
+        await budget.admit("POST")
+        with pytest.raises(BudgetStopError, match="cap"):
             await budget.admit("POST")
         await budget.admit("DELETE")
+        with pytest.raises(BudgetStopError, match="cap"):
+            await budget.admit("DELETE")
+        budget.close_out()
+        await budget.admit("GET")
+
+    assert budget.count() == 4
 
 
 async def test_the_cap_counts_a_rolling_day(tmp_path: Path) -> None:
@@ -128,7 +138,7 @@ async def test_a_request_is_counted_before_it_is_sent(
     raised: type[BaseException],
 ) -> None:
     clock = FakeClock(NIGHT)
-    budget = budget_at(tmp_path, clock, Limits(reserve=0, failures=1))
+    budget = budget_at(tmp_path, clock, Limits(failures=1))
     transport = BudgetTransport(budget, httpx.MockTransport(answer))
 
     with budget.hold():
@@ -205,14 +215,14 @@ async def test_the_run_bound_keeps_room_for_sweeps_and_the_closing(
     with budget.hold():
         await budget.admit("GET")
         await budget.admit("POST")
-        with pytest.raises(BudgetStop, match="ceiling of 4"):
+        with pytest.raises(BudgetStopError, match="ceiling of 4"):
             await budget.admit("GET")
         await budget.admit("DELETE")
-        with pytest.raises(BudgetStop, match="ceiling of 4"):
+        with pytest.raises(BudgetStopError, match="ceiling of 4"):
             await budget.admit("DELETE")
         budget.close_out()
         await budget.admit("GET")
-        with pytest.raises(BudgetStop, match="ceiling of 4"):
+        with pytest.raises(BudgetStopError, match="ceiling of 4"):
             await budget.admit("DELETE")
 
     assert budget.count() == 4
@@ -223,11 +233,11 @@ async def test_a_broken_counter_stops_every_later_request(tmp_path: Path) -> Non
     with budget.hold():
         await budget.admit("GET")
         budget.path.write_text("not a counter")
-        with pytest.raises(BudgetStop, match="counter"):
+        with pytest.raises(BudgetStopError, match="counter"):
             await budget.admit("GET")
         budget.path.write_text('{"sent": []}')
         budget.close_out()
-        with pytest.raises(BudgetStop, match="counter"):
+        with pytest.raises(BudgetStopError, match="counter"):
             await budget.admit("DELETE")
 
     assert "counter" in budget.stopped

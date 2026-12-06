@@ -142,8 +142,7 @@ def _checked(args: argparse.Namespace) -> int:
 async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
     plan = load_plan(WireStore(args.plan))
     inputs = plan.inputs
-    limits = Limits(reserve=plan.sweep_reserve())
-    budget = Budget(args.counter, SystemClock(), limits)
+    budget = Budget(args.counter, SystemClock(), Limits())
     transport = BudgetTransport(budget, httpx.AsyncHTTPTransport())
     async with httpx.AsyncClient(
         timeout=_TIMEOUT_SECONDS, headers=user_agent_header(), transport=transport
@@ -160,16 +159,16 @@ async def _fill(args: argparse.Namespace, email: str, password: str) -> int:
         f"filled {result.cassettes} cassettes; {result.sent} requests sent\n"
     )
     left = ", ".join(result.remaining)
-    unattached = ", ".join(result.unattached)
+    possible = ", ".join(result.possible)
     for line in [
         *result.errors,
         *([f"stopped: {result.stopped}"] if result.stopped else []),
         *([f"left on the account: {left}"] if left else []),
-        *([f"possible unattached steps: {unattached}"] if unattached else []),
+        *([f"possible leftovers: {possible}"] if possible else []),
     ]:
         sys.stdout.write(f"{line}\n")
     return int(
-        bool(result.errors or result.stopped or result.remaining or result.unattached)
+        bool(result.errors or result.stopped or result.remaining or result.possible)
     )
 
 

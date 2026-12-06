@@ -412,7 +412,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
 
 
-def _setup(store: WireStore, inputs: PlanInputs) -> None:
+def plan_setup(store: WireStore, inputs: PlanInputs) -> None:
     first = _Template(store, inputs)
     first.add("GET", f"{_SEARCHES}/{ORTHOLOGS}", query=_EXPANDED)
     first.write(SETUP)
@@ -423,7 +423,7 @@ def _setup(store: WireStore, inputs: PlanInputs) -> None:
     rest.write(DEFINITIONS)
 
 
-def _universes(store: WireStore, inputs: PlanInputs) -> None:
+def plan_universes(store: WireStore, inputs: PlanInputs) -> None:
     config: JSONObject = {
         "attributes": list(UNIVERSE_ATTRIBUTES),
         "includeHeader": True,
@@ -435,7 +435,7 @@ def _universes(store: WireStore, inputs: PlanInputs) -> None:
         template.write(f"bench/universe/{at}-{_slug(organism)}")
 
 
-def _pairs(store: WireStore, inputs: PlanInputs) -> None:
+def plan_pairs(store: WireStore, inputs: PlanInputs) -> None:
     config: JSONObject = {
         "reportConfig": {
             "attributes": list(PAIR_ATTRIBUTES),
@@ -462,7 +462,7 @@ def _pairs(store: WireStore, inputs: PlanInputs) -> None:
         template.write(f"bench/pairs/{name}")
 
 
-def _searches(
+def plan_searches(
     store: WireStore, inputs: PlanInputs, kind: str, leaves: Sequence[LeafSpec]
 ) -> None:
     for at, leaf in enumerate(leaves):
@@ -471,7 +471,7 @@ def _searches(
         template.write(f"bench/{kind}/{at:03d}")
 
 
-def _trees(
+def plan_trees(
     store: WireStore, inputs: PlanInputs, draws: Draws, trees: Sequence[PlannedNode]
 ) -> None:
     for at, tree in enumerate(trees):
@@ -532,10 +532,10 @@ def pilot_plan(
         searches={search: catalog.parameters[search] for search in sorted(searches)},
     )
     write_inputs(store, inputs)
-    _setup(store, inputs)
-    _universes(store, inputs)
-    _pairs(store, inputs)
-    _searches(store, inputs, "leaves", leaves)
-    _searches(store, inputs, "thresholds", thresholds)
-    _trees(store, inputs, draws, pilot_trees(draws, leaves, organisms))
+    plan_setup(store, inputs)
+    plan_universes(store, inputs)
+    plan_pairs(store, inputs)
+    plan_searches(store, inputs, "leaves", leaves)
+    plan_searches(store, inputs, "thresholds", thresholds)
+    plan_trees(store, inputs, draws, pilot_trees(draws, leaves, organisms))
     return store

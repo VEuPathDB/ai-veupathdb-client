@@ -7,7 +7,7 @@ from tests.unit.wire.bench._plans import EXPORT
 from tests.unit.wire.bench._wire import SIGNALP, SIGNALP_VALUES, TM, report
 
 from veupathdb.testing.wire import WireStore
-from veupathdb.testing.wire.bench.fill import _Left, _record
+from veupathdb.testing.wire.bench.fill import FillLeft, write_left
 from veupathdb.testing.wire.bench.fill_plan import (
     ORGANISMS,
     PAIR_ATTRIBUTES,
@@ -19,11 +19,11 @@ from veupathdb.testing.wire.bench.fill_plan import (
     PlannedLeaf,
     PlannedNode,
     PlannedOrthologs,
-    _pairs,
-    _searches,
-    _setup,
-    _trees,
-    _universes,
+    plan_pairs,
+    plan_searches,
+    plan_setup,
+    plan_trees,
+    plan_universes,
 )
 from veupathdb.testing.wire.bench.plan import ORTHOLOGS, PlanInputs
 from veupathdb.testing.wire.models import Cassette, Exchange
@@ -289,21 +289,22 @@ def _copied(
 def pilot_store(
     root: Path,
     trees: Sequence[PilotTree],
-    left: _Left | None = None,
+    left: FillLeft | None = None,
     dropped: Sequence[str] = (),
 ) -> WireStore:
     plan = WireStore(root / "plan")
     inputs = PlanInputs(seed=1, organisms=[PF, PV], searches=SEARCHES)
-    _setup(plan, inputs)
-    _universes(plan, inputs)
-    _pairs(plan, inputs)
-    _searches(plan, inputs, "leaves", [SIGNALP_LEAF, EXPORT_LEAF])
-    _searches(plan, inputs, "thresholds", [TM_SAMPLE])
-    _trees(plan, inputs, Draws(1), [tree.node for tree in trees])
+    plan_setup(plan, inputs)
+    plan_universes(plan, inputs)
+    plan_pairs(plan, inputs)
+    plan_searches(plan, inputs, "leaves", [SIGNALP_LEAF, EXPORT_LEAF])
+    plan_searches(plan, inputs, "thresholds", [TM_SAMPLE])
+    plan_trees(plan, inputs, Draws(1), [tree.node for tree in trees])
     out = WireStore(root / "filled")
     for cassette in plan.cassettes():
         if not any(cassette.header.cassette.startswith(d) for d in dropped):
             out.write_cassette(_copied(plan, out, cassette, trees))
     if left is not None:
-        _record(out, left)
+        out.write_manifest()
+        write_left(out, left)
     return out
