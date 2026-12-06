@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import MappingProxyType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from veupathdb.json_types import JSONObject, JSONValue
 from veupathdb.testing.wire.bench.answer import computed
@@ -17,6 +17,7 @@ from veupathdb.testing.wire.bench.answer.model import (
 )
 from veupathdb.testing.wire.bench.answer.recorded import Definition, recorded
 from veupathdb.testing.wire.bench.snapshot import Snapshot
+from veupathdb.testing.wire.bench.wdk_bodies import is_step_input
 from veupathdb.testing.wire.key import FAKE_USER_ID
 
 TRANSCRIPT = "transcript"
@@ -33,6 +34,10 @@ _GENE_BOOLEAN = "gene_boolean_filter_array"
 _GENE_BOOLEAN_VALUES = MappingProxyType(
     {"INTERSECT": ["YY"], "UNION": ["YY", "YN", "NY"], "MINUS": ["YN"]}
 )
+
+
+_ECHOED = frozenset({"string", "single-pick-vocabulary", "input-dataset"})
+_JSON: TypeAdapter[JSONValue] = TypeAdapter(JSONValue)
 
 
 class Read(BaseModel):
@@ -64,15 +69,38 @@ def _input(step_id: int | None) -> str:
     return "" if step_id is None else str(step_id)
 
 
-def _returned(step: StepRecord, snapshot: Snapshot) -> dict[str, str]:
+def _json_valued(value: str) -> bool:
+    try:
+        parsed = _JSON.validate_json(value)
+    except ValidationError:
+        return False
+    match parsed:
+        case dict() | list():
+            return True
+        case _:
+            return False
+
+
+def _echoed(kind: str | None, sent: str) -> bool:
+    return kind in _ECHOED and not _json_valued(sent)
+
+
+def _returned(step: StepRecord, snapshot: Snapshot) -> dict[str, str] | Miss:
+    held = recorded(snapshot).definitions.get(step.search)
     returned: dict[str, str] = {}
     for name, sent in step.parameters.items():
         read = snapshot.facts.parameter_value(step.search, name, sent)
+        kind = None if held is None else held.parameter_type(name)
+        if read is None and not (is_step_input(name) or _echoed(kind, sent)):
+            return Miss(
+                reason=f"the read-back form of {step.search} {name} {sent}"
+                " is not learned"
+            )
         returned[name] = sent if read is None else read
     return returned
 
 
-def read_parameters(step: StepRecord, snapshot: Snapshot) -> dict[str, str]:
+def read_parameters(step: StepRecord, snapshot: Snapshot) -> dict[str, str] | Miss:
     inputs: dict[str, str] = {}
     match step.form:
         case CombineStep():
@@ -85,7 +113,10 @@ def read_parameters(step: StepRecord, snapshot: Snapshot) -> dict[str, str]:
             inputs[GENE_RESULT] = _input(step.primary)
         case _:
             pass
-    return {**_returned(step, snapshot), **inputs}
+    returned = _returned(step, snapshot)
+    if isinstance(returned, Miss):
+        return returned
+    return {**returned, **inputs}
 
 
 def definition(step: StepRecord, snapshot: Snapshot) -> Definition | Miss:
@@ -125,7 +156,10 @@ def step_json(
     if isinstance(filters, Miss):
         return filters
     name = step.custom_name if step.custom_name is not None else step.search
-    parameters: JSONObject = dict(read_parameters(step, snapshot))
+    read = read_parameters(step, snapshot)
+    if isinstance(read, Miss):
+        return read
+    parameters: JSONObject = dict(read)
     body = template.json_object()
     body.pop(_DESCRIPTION, None)
     body.update(

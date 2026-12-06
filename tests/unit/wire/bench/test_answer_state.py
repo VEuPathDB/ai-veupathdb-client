@@ -16,9 +16,12 @@ from veupathdb.testing.wire.bench.answer.model import (
     Answered,
     AnswerRequest,
     CaseState,
+    LeafStep,
     Miss,
     Sized,
+    StepRecord,
 )
+from veupathdb.testing.wire.bench.answer.state_json import read_parameters
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.shapes import field_shape
 from veupathdb.testing.wire.bench.snapshot import Snapshot, write_snapshot
@@ -43,6 +46,7 @@ GO_BASE = {
 }
 GO_ONE = {**GO_BASE, "go_typeahead": '["GO:0044217"]'}
 GO_TWO = {**GO_BASE, "go_typeahead": '["GO:0044403"]'}
+GO_THREE = {**GO_BASE, "go_typeahead": '["GO:0000001"]'}
 CHIP_VALUES = {
     "chipchip_samples_pfal3D7_chipChipExper_Till_Voss_RSRC": '{"filters":[]}',
     "chip_distance": "1000",
@@ -89,6 +93,29 @@ def _recorded_state(wire: Recorder) -> None:
     create = _object(RECORDED["step_create"])
     wire.add("POST", STEPS, create["request"], create["response"])
     wire.add("GET", f"{STEPS}/227426360", response=RECORDED["leaf_read"])
+    leaf = _object(RECORDED["leaf_read"])
+    config = _object(leaf["searchConfig"])
+    go_two = {**_object(config["parameters"]), "go_typeahead": GO_TWO["go_typeahead"]}
+    for made_id, search, sent, read in (
+        (227426370, GO, GO_TWO, go_two),
+        (227426380, CHIP, CHIP_VALUES, CHIP_VALUES),
+    ):
+        wire.add(
+            "POST",
+            STEPS,
+            {"searchName": search, "searchConfig": {"parameters": sent}},
+            {"id": made_id},
+        )
+        wire.add(
+            "GET",
+            f"{STEPS}/{made_id}",
+            response={
+                **leaf,
+                "id": made_id,
+                "searchName": search,
+                "searchConfig": {**config, "parameters": read},
+            },
+        )
     made = _object(RECORDED["strategy_create"])
     wire.add("POST", STRATEGIES, made["request"], made["response"])
     wire.add(
@@ -169,6 +196,7 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
     wire = Recorder(store)
     _counted(wire, "transcript", GO, GO_ONE)
     _counted(wire, "transcript", GO, GO_TWO)
+    _counted(wire, "transcript", GO, GO_THREE)
     _counted(wire, "transcript", CHIP, CHIP_VALUES)
     _counted(wire, "gene", GENE_SEARCH, GENE_VALUES)
     wire.add(
@@ -321,15 +349,60 @@ def test_a_created_leaf_step_reads_back_in_the_recorded_fieldfield_shape(
     }
 
 
-def test_a_value_no_recording_read_back_reads_as_sent(snapshot: Snapshot) -> None:
+def test_a_multi_pick_value_no_recording_read_back_is_a_miss_on_the_read(
+    snapshot: Snapshot,
+) -> None:
     case = CaseState("a")
-    step = _step(snapshot, case, GO, GO_TWO, "GO two")
+    step = _step(snapshot, case, GO, GO_THREE, "GO three")
 
-    read = _object(_json(_send(snapshot, case, "GET", f"{STEPS}/{step}")))
+    missed = _send(snapshot, case, "GET", f"{STEPS}/{step}")
 
-    parameters = _object(_object(read["searchConfig"])["parameters"])
-    assert parameters["go_typeahead"] == GO_TWO["go_typeahead"]
-    assert parameters["go_term_evidence"] == '["Curated","Computed"]'
+    assert _missed(missed) == (
+        f"the read-back form of {GO} go_typeahead {GO_THREE['go_typeahead']}"
+        " is not learned"
+    )
+
+
+def _recorded_step(parameters: dict[str, str]) -> StepRecord:
+    return StepRecord(
+        id=STEP_ID_BASE,
+        search=GO,
+        record_type="transcript",
+        parameters=parameters,
+        custom_name=None,
+        form=LeafStep(node=LeafNode(key="k")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("go_term", "GO:1"), ("go_term_slim", "Yes")]
+)
+def test_a_scalar_value_no_recording_read_back_reads_as_sent(
+    snapshot: Snapshot, name: str, value: str
+) -> None:
+    read = read_parameters(_recorded_step({**GO_ONE, name: value}), snapshot)
+
+    assert not isinstance(read, Miss)
+    assert read[name] == value
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("go_term", '["GO:1"]'),
+        ("go_term_slim", '{"a": 1}'),
+        ("go_typeahead", '["GO:9"]'),
+        ("go_unknown", "1"),
+    ],
+)
+def test_an_unlearned_json_or_untyped_value_is_a_miss(
+    snapshot: Snapshot, name: str, value: str
+) -> None:
+    read = read_parameters(_recorded_step({**GO_ONE, name: value}), snapshot)
+
+    assert read == Miss(
+        reason=f"the read-back form of {GO} {name} {value} is not learned"
+    )
 
 
 def test_a_created_combine_reads_back_with_the_recorded_union_filter(
@@ -783,7 +856,10 @@ def test_a_seed_applies_recorded_writes_under_minted_ids(snapshot: Snapshot) -> 
     created = [
         e
         for e in snapshot.state
-        if e.method == "POST" and e.path == STEPS and e.status == 200
+        if e.method == "POST"
+        and e.path == STEPS
+        and e.status == 200
+        and b"0044217" in e.request_bytes()
     ]
     seeded = [
         e
@@ -914,3 +990,13 @@ def test_a_named_id_outside_the_wdk_account_is_admitted(path: str) -> None:
     request = AnswerRequest(host=PLASMO, method="GET", path=path, query=(), body=b"")
 
     assert admitted(request, "state") is None
+
+
+def test_a_basket_search_is_a_miss_in_the_one_search_node_home() -> None:
+    search = "TranscriptRecordClasses_TranscriptRecordClassBySnapshotBasket"
+
+    node = CaseState("a").search_node("transcript", search, {})
+
+    assert node == Miss(
+        reason=f"search {search} reads the account's basket or datasets"
+    )

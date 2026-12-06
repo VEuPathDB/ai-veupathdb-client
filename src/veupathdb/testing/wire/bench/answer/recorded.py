@@ -22,6 +22,13 @@ _OBJECT: TypeAdapter[JSONObject] = TypeAdapter(JSONObject)
 _ITEMS: TypeAdapter[list[JSONObject]] = TypeAdapter(list[JSONObject])
 
 
+class DefinedParameter(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    name: str
+    type: str
+
+
 class Definition(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, extra="ignore", frozen=True)
 
@@ -29,6 +36,11 @@ class Definition(BaseModel):
     display_name: str | None = None
     short_display_name: str | None = None
     description: str | None = None
+    parameters: tuple[DefinedParameter, ...] = ()
+
+    def parameter_type(self, name: str) -> str | None:
+        typed = [one.type for one in self.parameters if one.name == name]
+        return typed[0] if typed else None
 
 
 class _DefinitionBody(BaseModel):
