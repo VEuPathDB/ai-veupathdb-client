@@ -13,6 +13,13 @@ import httpx
 from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
 from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.fill_plan import (
+    HOST,
+    ORGANISMS,
+    dry_run,
+    pilot_plan,
+    recorded_leaves,
+)
 from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
 from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.drift import render_report
@@ -50,7 +57,27 @@ def _parser() -> argparse.ArgumentParser:
     reproducing = commands.add_parser("bench-reproduce")
     reproducing.add_argument("--wire", type=Path, required=True)
     reproducing.add_argument("--site", required=True)
+    planning = commands.add_parser("bench-plan")
+    planned = planning.add_mutually_exclusive_group(required=True)
+    planned.add_argument("--out", type=Path)
+    planned.add_argument("--dry-run", type=Path)
+    planning.add_argument("--seed", type=int)
+    planning.add_argument("--wire", type=Path)
+    planning.add_argument("--organism", action="append", default=None)
     return parser
+
+
+def _plan(args: argparse.Namespace) -> None:
+    if args.out is not None:
+        if args.seed is None or args.wire is None:
+            message = "bench-plan --out needs --seed and --wire"
+            raise SystemExit(message)
+        organisms = args.organism or list(ORGANISMS)
+        recorded = recorded_leaves(WireStore(args.wire), HOST, organisms[0])
+        store = pilot_plan(args.out, args.seed, recorded, organisms)
+    else:
+        store = WireStore(args.dry_run)
+    sys.stdout.write(f"{dry_run(store).line()}\n")
 
 
 def _reproduce(wire: Path, site: str) -> int:
@@ -126,6 +153,8 @@ def main(argv: list[str] | None = None) -> None:
             code = asyncio.run(_refresh(args, email, password))
             if code:
                 raise SystemExit(code)
+        case "bench-plan":
+            _plan(args)
         case "bench-reproduce":
             code = _reproduce(args.wire, args.site)
             if code:
