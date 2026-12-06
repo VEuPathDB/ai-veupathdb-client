@@ -244,6 +244,7 @@ def _create_step(call: _Call) -> Answered | Miss:
         parameters=parameters,
         custom_name=sent.custom_name,
         form=form,
+        created=call.case.writes.next(),
     )
     return call.created(_STEPS, minted)
 
@@ -352,7 +353,8 @@ def _create_strategy(call: _Call) -> Answered | Miss:
         is_saved=sent.is_saved,
         is_public=sent.is_public,
         root=sent.step_tree.step_id,
-        modified=call.case.writes.next(),
+        created=(made := call.case.writes.next()),
+        modified=made,
     )
     return call.created(STRATEGY_LIST, minted)
 
@@ -432,6 +434,7 @@ def _copied(root: int, case: CaseState) -> dict[str, JSONValue]:
             "primary": None,
             "secondary": None,
             "sized": False,
+            "created": case.writes.next(),
         }
     )
     tree: dict[str, JSONValue] = {"stepId": minted}

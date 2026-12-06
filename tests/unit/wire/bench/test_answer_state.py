@@ -190,8 +190,7 @@ STUDIES: JSONObject = {
 }
 
 
-@pytest.fixture
-def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
+def _written(tmp_path: Path, build: int) -> Path:
     store = WireStore(tmp_path / "wire")
     wire = Recorder(store)
     _counted(wire, "transcript", GO, GO_ONE)
@@ -211,8 +210,13 @@ def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
     wire.add("GET", "/eda/studies/STUDY_1", response={"study": {"isUserStudy": False}})
     wire.add("POST", "/eda/studies/STUDY_2/entities/E/count", {}, {"count": 3})
     wire.cassette()
-    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=72)
-    with Snapshot(tmp_path / "snap") as opened:
+    write_snapshot([store], PLASMO, tmp_path / "snap", assume_build=build)
+    return tmp_path / "snap"
+
+
+@pytest.fixture
+def snapshot(tmp_path: Path) -> Iterator[Snapshot]:
+    with Snapshot(_written(tmp_path, 72)) as opened:
         yield opened
 
 
@@ -371,6 +375,7 @@ def _recorded_step(parameters: dict[str, str]) -> StepRecord:
         parameters=parameters,
         custom_name=None,
         form=LeafStep(node=LeafNode(key="k")),
+        created=0,
     )
 
 
@@ -1000,3 +1005,60 @@ def test_a_basket_search_is_a_miss_in_the_one_search_node_home() -> None:
     assert node == Miss(
         reason=f"search {search} reads the account's basket or datasets"
     )
+
+
+def _made(snapshot: Snapshot, case: CaseState, name: str) -> int:
+    step = _step(snapshot, case, GO, GO_ONE, name)
+    sent = {
+        "name": name,
+        "isPublic": False,
+        "isSaved": False,
+        "stepTree": {"stepId": step},
+    }
+    made = _object(_json(_send(snapshot, case, "POST", STRATEGIES, sent)))
+    held = made["id"]
+    assert isinstance(held, int)
+    return held
+
+
+def test_times_come_from_a_clock_that_ticks_on_every_write(
+    snapshot: Snapshot,
+) -> None:
+    case = CaseState("a")
+    first = _made(snapshot, case, "first")
+    second = _made(snapshot, case, "second")
+    _send(snapshot, case, "PATCH", f"{STRATEGIES}/{first}", {"name": "renamed"})
+
+    one = _object(_json(_send(snapshot, case, "GET", f"{STRATEGIES}/{first}")))
+    two = _object(_json(_send(snapshot, case, "GET", f"{STRATEGIES}/{second}")))
+    step = _object(_json(_send(snapshot, case, "GET", f"{STEPS}/{STEP_ID_BASE}")))
+
+    assert step["createdTime"] == "2026-01-01T00:00:01.000"
+    assert step["lastRunTime"] == "2026-01-01T00:00:01.000"
+    assert one["createdTime"] == "2026-01-01T00:00:02.000000"
+    assert two["createdTime"] == "2026-01-01T00:00:04.000000"
+    assert one["lastModified"] == "2026-01-01T00:00:05.000000"
+    assert one["lastViewed"] == "2026-01-01T00:00:05.000"
+
+
+def test_two_runs_of_one_case_read_the_same_times(snapshot: Snapshot) -> None:
+    reads = []
+    for _ in range(2):
+        case = CaseState("a")
+        made = _made(snapshot, case, "first")
+        reads.append(_json(_send(snapshot, case, "GET", f"{STRATEGIES}/{made}")))
+
+    assert reads[0] == reads[1]
+
+
+def test_the_release_version_is_the_snapshots_build(tmp_path: Path) -> None:
+    with Snapshot(_written(tmp_path, 73)) as snapshot:
+        case = CaseState("a")
+        made = _made(snapshot, case, "first")
+
+        read = _object(_json(_send(snapshot, case, "GET", f"{STRATEGIES}/{made}")))
+        listed = _json(_send(snapshot, case, "GET", STRATEGIES))
+
+    assert read["releaseVersion"] == "73"
+    assert isinstance(listed, list)
+    assert [_object(item)["releaseVersion"] for item in listed] == ["73"]

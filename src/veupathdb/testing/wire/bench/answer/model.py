@@ -150,6 +150,7 @@ class StepRecord(BaseModel):
     parameters: dict[str, str]
     custom_name: str | None
     form: StepForm
+    created: int
     strategy: int | None = None
     primary: int | None = None
     secondary: int | None = None
@@ -169,6 +170,7 @@ class StrategyRecord(BaseModel):
     is_saved: bool
     is_public: bool
     root: int
+    created: int
     modified: int
     deleted: bool = False
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Literal
 
@@ -38,6 +40,27 @@ _GENE_BOOLEAN_VALUES = MappingProxyType(
 
 _ECHOED = frozenset({"string", "single-pick-vocabulary", "input-dataset"})
 _JSON: TypeAdapter[JSONValue] = TypeAdapter(JSONValue)
+
+
+_CREATED = "createdTime"
+_LAST_RUN = "lastRunTime"
+_LAST_MODIFIED = "lastModified"
+_LAST_VIEWED = "lastViewed"
+_RELEASE = "releaseVersion"
+_EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
+_FRACTION = re.compile(r"\.(\d+)$")
+_MILLISECONDS = 3
+
+
+def stamped(body: JSONObject, field: str, tick: int) -> str:
+    match body.get(field):
+        case str() as held:
+            found = _FRACTION.search(held)
+        case _:
+            found = None
+    digits = _MILLISECONDS if found is None else len(found.group(1))
+    at = _EPOCH + timedelta(seconds=tick)
+    return f"{at:%Y-%m-%dT%H:%M:%S}.{at.microsecond:06d}"[: 20 + digits]
 
 
 class Read(BaseModel):
@@ -164,6 +187,8 @@ def step_json(
     body.pop(_DESCRIPTION, None)
     body.update(
         {
+            _CREATED: stamped(body, _CREATED, step.created),
+            _LAST_RUN: stamped(body, _LAST_RUN, step.created),
             "id": step.id,
             "ownerId": FAKE_USER_ID,
             "searchName": step.search,
@@ -222,6 +247,10 @@ def _summary(
         return first
     body.update(
         {
+            _CREATED: stamped(body, _CREATED, strategy.created),
+            _LAST_MODIFIED: stamped(body, _LAST_MODIFIED, strategy.modified),
+            _LAST_VIEWED: stamped(body, _LAST_VIEWED, strategy.modified),
+            _RELEASE: str(snapshot.manifest.build),
             "strategyId": strategy.id,
             "name": strategy.name,
             "description": strategy.description,
