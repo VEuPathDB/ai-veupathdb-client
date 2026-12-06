@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-Op = Literal["INTERSECT", "UNION", "MINUS", "RMINUS"]
+Op = Literal["INTERSECT", "UNION", "MINUS", "RMINUS", "LONLY", "RONLY"]
 
 
 class LeafNode(BaseModel, frozen=True):

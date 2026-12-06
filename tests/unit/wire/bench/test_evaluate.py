@@ -62,7 +62,9 @@ def _counts(answer: Answer | Missing) -> Counts:
     return answer.counts
 
 
-def test_intersect_union_minus_rminus(store: FactStore) -> None:
+def test_each_operator_combines_genes_and_keeps_input_transcripts(
+    store: FactStore,
+) -> None:
     _add(
         store,
         ("G1", "G1.1"),
@@ -76,8 +78,10 @@ def test_intersect_union_minus_rminus(store: FactStore) -> None:
     expected: dict[Op, tuple[list[int], Counts]] = {
         "INTERSECT": ([3], Counts(total=1, display=1)),
         "UNION": ([0, 1, 2, 3, 4], Counts(total=5, display=4)),
-        "MINUS": ([0, 2], Counts(total=2, display=2)),
-        "RMINUS": ([1, 4], Counts(total=2, display=2)),
+        "MINUS": ([2], Counts(total=1, display=1)),
+        "RMINUS": ([4], Counts(total=1, display=1)),
+        "LONLY": ([0, 2, 3], Counts(total=3, display=3)),
+        "RONLY": ([1, 3, 4], Counts(total=3, display=3)),
     }
     for op, (bits, counts) in expected.items():
         answer = evaluate(_combine(op, "left", "right"), store)
@@ -90,8 +94,24 @@ def test_a_multi_transcript_gene_counts_once(store: FactStore) -> None:
     _put_leaf(store, "right", [right])
     union = evaluate(_combine("UNION", "left", "right"), store)
     intersect = evaluate(_combine("INTERSECT", "left", "right"), store)
+    minus = evaluate(_combine("MINUS", "left", "right"), store)
+    rminus = evaluate(_combine("RMINUS", "left", "right"), store)
     assert _counts(union) == Counts(total=2, display=1)
     assert _counts(intersect) == Counts(total=0, display=0)
+    assert _counts(minus) == Counts(total=0, display=0)
+    assert _counts(rminus) == Counts(total=0, display=0)
+
+
+def test_a_minus_drops_every_transcript_of_a_gene_the_other_side_holds(
+    store: FactStore,
+) -> None:
+    _add(store, ("G1", "G1.1"), ("G1", "G1.2"), ("G1", "G1.3"), ("G2", "G2.1"))
+    _put_leaf(store, "left", [0, 1, 3])
+    _put_leaf(store, "right", [2])
+    answer = evaluate(_combine("MINUS", "left", "right"), store)
+    assert answer == Answer(
+        bits=FrozenBitMap([3]), counts=Counts(total=1, display=1), order=None
+    )
 
 
 def test_an_empty_leaf_is_an_answer_not_a_miss(store: FactStore) -> None:

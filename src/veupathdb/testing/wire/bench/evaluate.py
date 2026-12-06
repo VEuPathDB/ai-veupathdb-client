@@ -22,16 +22,29 @@ class Answer(BaseModel):
     order: list[int] | None
 
 
-def _combined(op: Op, left: FrozenBitMap, right: FrozenBitMap) -> FrozenBitMap:
+def _outside_genes_of(
+    kept: FrozenBitMap, other: FrozenBitMap, facts: FactStore
+) -> FrozenBitMap:
+    genes = facts.index.genes(other)
+    return FrozenBitMap(i for i in kept if facts.index.record(i).gene not in genes)
+
+
+def _combined(
+    op: Op, left: FrozenBitMap, right: FrozenBitMap, facts: FactStore
+) -> FrozenBitMap:
     match op:
         case "INTERSECT":
             return left & right
         case "UNION":
             return left | right
         case "MINUS":
-            return left - right
+            return _outside_genes_of(left, right, facts)
         case "RMINUS":
-            return right - left
+            return _outside_genes_of(right, left, facts)
+        case "LONLY":
+            return left
+        case "RONLY":
+            return right
 
 
 def _targets(gene: str, node: OrthologNode, facts: FactStore) -> list[int] | Missing:
@@ -86,7 +99,7 @@ def _combine_bits(node: CombineNode, facts: FactStore) -> FrozenBitMap | Missing
     right = _set(node.right, facts)
     if isinstance(right, Missing):
         return right
-    return _combined(node.op, left, right)
+    return _combined(node.op, left, right, facts)
 
 
 def _ortholog_bits(node: OrthologNode, facts: FactStore) -> FrozenBitMap | Missing:
