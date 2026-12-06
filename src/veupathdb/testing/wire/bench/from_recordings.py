@@ -109,6 +109,23 @@ def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
             yield one
 
 
+class SearchDefinitions(BaseModel, frozen=True):
+    record_types: dict[str, str]
+    taking_a_step: frozenset[str]
+
+
+def _site_seen(store: WireStore, site_host: str) -> list[_Seen]:
+    return [one for cassette in store.cassettes() for one in _seen(cassette, site_host)]
+
+
+def search_definitions(store: WireStore, site_host: str) -> SearchDefinitions:
+    seen = _site_seen(store, site_host)
+    return SearchDefinitions(
+        record_types=_record_types(seen),
+        taking_a_step=frozenset(_taking_a_step(store, seen)),
+    )
+
+
 def _record_types(seen: list[_Seen]) -> dict[str, str]:
     record_types: dict[str, str] = {}
     for one in seen:
@@ -157,13 +174,15 @@ def _fed_steps(seen: list[_Seen]) -> set[int]:
 
 
 class _Steps:
-    def __init__(self, store: WireStore, seen: list[_Seen]) -> None:
+    def __init__(
+        self, store: WireStore, seen: list[_Seen], definitions: SearchDefinitions
+    ) -> None:
         self._store = store
         self._specs: dict[int, _Step] = {}
         self._inputs: dict[int, tuple[int | None, int | None]] = {}
         self._unsettled: set[int] = set()
-        self._record_types = _record_types(seen)
-        self._taking_a_step = _taking_a_step(store, seen)
+        self._record_types = definitions.record_types
+        self._taking_a_step = definitions.taking_a_step
         self._fed = _fed_steps(seen)
 
     def see(self, seen: _Seen) -> None:
@@ -337,10 +356,11 @@ def _stored(store: WireStore, facts: FactStore, steps: _Steps, seen: _Seen) -> b
 
 
 def facts_from_wire(store: WireStore, site_host: str, out: Path) -> None:
+    definitions = search_definitions(store, site_host)
     with FactStore.open(out) as facts:
         for cassette in store.cassettes():
             seen = list(_seen(cassette, site_host))
-            steps = _Steps(store, seen)
+            steps = _Steps(store, seen, definitions)
             for one in seen:
                 steps.see(one)
                 if _stored(store, facts, steps, one):
@@ -355,10 +375,13 @@ def _answer(store: WireStore, exchange: Exchange) -> ReportAnswer | Missing:
 
 
 def recorded_reports(
-    store: WireStore, cassette: Cassette, site_host: str
+    store: WireStore,
+    cassette: Cassette,
+    site_host: str,
+    definitions: SearchDefinitions,
 ) -> list[StepReport]:
     seen = list(_seen(cassette, site_host))
-    steps = _Steps(store, seen)
+    steps = _Steps(store, seen, definitions)
     for one in seen:
         steps.see(one)
     reports: list[StepReport] = []

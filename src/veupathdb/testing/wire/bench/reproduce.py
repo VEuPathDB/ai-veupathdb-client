@@ -13,6 +13,7 @@ from veupathdb.testing.wire.bench.from_recordings import (
     StepKind,
     StepReport,
     recorded_reports,
+    search_definitions,
 )
 from veupathdb.testing.wire.bench.records import Counts
 from veupathdb.testing.wire.bench.tree import LeafNode, Node
@@ -148,9 +149,10 @@ def _verdicts(cassette: str, report: StepReport, facts: FactStore) -> list[Verdi
 
 
 def reproduce(store: WireStore, site_host: str, facts: FactStore) -> list[Verdict]:
+    definitions = search_definitions(store, site_host)
     verdicts: list[Verdict] = []
     for cassette in store.cassettes():
-        for report in recorded_reports(store, cassette, site_host):
+        for report in recorded_reports(store, cassette, site_host, definitions):
             verdicts.extend(_verdicts(cassette.header.cassette, report, facts))
     return verdicts
 

@@ -27,6 +27,7 @@ from veupathdb.testing.wire.bench.from_recordings import (
     StepReport,
     facts_from_wire,
     recorded_reports,
+    search_definitions,
 )
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts
@@ -359,7 +360,8 @@ def _reports(store: WireStore, wire: Recorder, *steps: int) -> list[StepReport]:
             COUNT_READ,
             report([], 1, 1),
         )
-    return recorded_reports(store, wire.cassette(), PLASMO)
+    cassette = wire.cassette()
+    return recorded_reports(store, cassette, PLASMO, search_definitions(store, PLASMO))
 
 
 def _trees(store: WireStore, wire: Recorder, *steps: int) -> list[Node | Missing]:
@@ -757,9 +759,10 @@ def test_a_step_read_before_its_search_path_still_makes_a_leaf(
 
     with _facts(tmp_path, store) as facts:
         assert facts.leaf(SIGNALP_LEAF.key) is not None
-    assert [one.tree for one in recorded_reports(store, cassette, PLASMO)] == [
-        SIGNALP_LEAF
-    ]
+    definitions = search_definitions(store, PLASMO)
+    assert [
+        one.tree for one in recorded_reports(store, cassette, PLASMO, definitions)
+    ] == [SIGNALP_LEAF]
 
 
 def test_a_step_sent_the_default_filter_shares_the_unfiltered_leaf(
@@ -798,3 +801,42 @@ def test_a_step_sent_the_default_filter_shares_the_unfiltered_leaf(
         assert leaf is not None
         assert leaf.bits == FrozenBitMap([0, 1, 2])
         assert leaf.counts == Counts(total=3, display=3)
+
+
+def test_a_transform_defined_in_another_cassette_is_a_transform(
+    tmp_path: Path, store: WireStore
+) -> None:
+    defining = Recorder(store)
+    _span_definition(defining)
+    defining.cassette("t/defining")
+    wire = Recorder(store)
+    wire.step(5, SPAN, SPAN_VALUES)
+
+    reports = _reports(store, wire, 5)
+    assert [(one.kind, one.tree) for one in reports] == [
+        ("transform", Missing(what=f"transform search {SPAN}"))
+    ]
+    with _facts(tmp_path, store) as facts:
+        assert facts.leaf(leaf_key("transcript", SPAN, SPAN_VALUES)) is None
+
+
+def test_a_record_type_read_in_another_cassette_keys_the_leaf(
+    tmp_path: Path, store: WireStore
+) -> None:
+    defining = Recorder(store)
+    defining.searched(SIGNALP)
+    defining.cassette("t/defining")
+    wire = Recorder(store)
+    wire.step(7, SIGNALP, SIGNALP_VALUES)
+    wire.add(
+        "POST",
+        f"{USER}/steps/7/reports/standard",
+        {"reportConfig": WHOLE},
+        report(transcripts(3, 0), 3, 3),
+    )
+    wire.cassette()
+
+    with _facts(tmp_path, store) as facts:
+        leaf = facts.leaf(SIGNALP_LEAF.key)
+        assert leaf is not None
+        assert leaf.bits == FrozenBitMap([0, 1, 2])
