@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,6 +12,9 @@ import httpx
 
 from veupathdb.settings import DEFAULT_OAUTH_URL, user_agent_header
 from veupathdb.testing.wire.addon import WireAddon, site_hosts
+from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.reproduce import reproduce, summary
 from veupathdb.testing.wire.drift import render_report
 from veupathdb.testing.wire.merge import merge
 from veupathdb.testing.wire.refresh import WdkSession, refresh
@@ -43,7 +47,22 @@ def _parser() -> argparse.ArgumentParser:
     merging = commands.add_parser("merge")
     merging.add_argument("source", type=Path)
     merging.add_argument("target", type=Path)
+    reproducing = commands.add_parser("bench-reproduce")
+    reproducing.add_argument("--wire", type=Path, required=True)
+    reproducing.add_argument("--site", required=True)
     return parser
+
+
+def _reproduce(wire: Path, site: str) -> int:
+    store = WireStore(wire)
+    with tempfile.TemporaryDirectory() as scratch:
+        out = Path(scratch) / "facts.sqlite"
+        facts_from_wire(store, site, out)
+        with FactStore.open(out) as facts:
+            verdicts = reproduce(store, site, facts)
+    for line in summary(verdicts):
+        sys.stdout.write(f"{line}\n")
+    return 1 if any(verdict.outcome == "differs" for verdict in verdicts) else 0
 
 
 async def _refresh(args: argparse.Namespace, email: str, password: str) -> int:
@@ -105,6 +124,10 @@ def main(argv: list[str] | None = None) -> None:
         case "refresh":
             email, password = _account()
             code = asyncio.run(_refresh(args, email, password))
+            if code:
+                raise SystemExit(code)
+        case "bench-reproduce":
+            code = _reproduce(args.wire, args.site)
             if code:
                 raise SystemExit(code)
         case _:

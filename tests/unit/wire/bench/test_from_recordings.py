@@ -1,11 +1,26 @@
-import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pyroaring import FrozenBitMap
+from tests.unit.wire.bench._wire import (
+    BOOLEAN,
+    PLASMO,
+    REPRESENTATIVE,
+    SERVICE,
+    SIGNALP,
+    SIGNALP_VALUES,
+    TM,
+    TM_VALUES,
+    TOXO,
+    USER,
+    WHOLE,
+    Recorder,
+    combine_cassette,
+    report,
+    transcripts,
+)
 
-from veupathdb.testing.wire import Cassette, CassetteHeader, Exchange, WireStore
+from veupathdb.testing.wire import Exchange, WireStore
 from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Relation
 from veupathdb.testing.wire.bench.from_recordings import (
     facts_from_wire,
@@ -14,122 +29,6 @@ from veupathdb.testing.wire.bench.from_recordings import (
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.records import Counts
 from veupathdb.testing.wire.bench.tree import CombineNode, LeafNode, OrthologNode
-
-PLASMO = "qa.plasmodb.org"
-TOXO = "qa.toxodb.org"
-SERVICE = "/plasmo.qa/service"
-USER = f"{SERVICE}/users/900000001"
-RECORDED_AT = datetime(2026, 12, 1, 11, 30, tzinfo=UTC)
-SIGNALP = "GenesWithSignalPeptide"
-SIGNALP_VALUES = {
-    "organism": '["Plasmodium falciparum 3D7"]',
-    "signalp_version": "SignalP-6.0",
-}
-TM = "GenesByTransmembraneDomains"
-TM_VALUES = {
-    "max_tm": "99",
-    "min_tm": "2",
-    "organism": '["Plasmodium falciparum 3D7"]',
-}
-WHOLE = {
-    "attributes": ["primary_key"],
-    "pagination": {"offset": 0, "numRecords": 10000},
-}
-REPRESENTATIVE = [
-    {"name": "representativeTranscriptOnly", "value": {}, "disabled": False}
-]
-BOOLEAN = "boolean_question_TranscriptRecordClasses_TranscriptRecordClass"
-
-
-class Recorder:
-    def __init__(self, store: WireStore, host: str = PLASMO) -> None:
-        self.store = store
-        self.host = host
-        self.exchanges: list[Exchange] = []
-
-    def add(
-        self,
-        method: str,
-        path: str,
-        body: object = None,
-        response: object = None,
-        status: int = 200,
-    ) -> Exchange:
-        exchange = Exchange.model_validate(
-            {
-                "seq": len(self.exchanges),
-                "host": self.host,
-                "method": method,
-                "path": path,
-                "body": None if body is None else json.dumps(body),
-                "credential": "registered",
-                "epoch": 0,
-                "status": status,
-                "response": None
-                if response is None
-                else self.store.put_body(json.dumps(response).encode()),
-                "ms": 12.0,
-            }
-        )
-        self.exchanges.append(exchange)
-        return exchange
-
-    def step(self, step_id: int, search: str, parameters: dict[str, str]) -> None:
-        self.add(
-            "POST",
-            f"{USER}/steps",
-            {"searchName": search, "searchConfig": {"parameters": parameters}},
-            {"id": step_id},
-        )
-
-    def searched(self, search: str) -> None:
-        self.add(
-            "GET",
-            f"{SERVICE}/record-types/transcript/searches/{search}",
-            response={"searchData": {"urlSegment": search}},
-        )
-
-    def cassette(self, name: str = "t/one") -> Cassette:
-        cassette = Cassette(
-            header=CassetteHeader(cassette=name, recorded_at=RECORDED_AT),
-            exchanges=self.exchanges,
-        )
-        self.store.write_cassette(cassette)
-        return cassette
-
-
-def _report(
-    records: list[tuple[str, str]], total: int, display: int, view: int | None = None
-) -> dict[str, object]:
-    return {
-        "records": [
-            {
-                "id": [
-                    {"name": "gene_source_id", "value": gene},
-                    {"name": "source_id", "value": transcript},
-                    {"name": "project_id", "value": "PlasmoDB"},
-                ],
-                "attributes": {"primary_key": gene},
-                "tables": {},
-                "tableErrors": [],
-                "recordClassName": "TranscriptRecordClasses.TranscriptRecordClass",
-            }
-            for gene, transcript in records
-        ],
-        "meta": {
-            "totalCount": total,
-            "displayTotalCount": display,
-            "viewTotalCount": total if view is None else view,
-            "responseCount": len(records),
-            "recordClassName": "transcript",
-        },
-    }
-
-
-def _transcripts(genes: int, extra: int) -> list[tuple[str, str]]:
-    records = [(f"PF3D7_{i:07d}", f"PF3D7_{i:07d}.1") for i in range(genes)]
-    records += [(f"PF3D7_{i:07d}", f"PF3D7_{i:07d}.2") for i in range(extra)]
-    return records
 
 
 def _facts(tmp_path: Path, store: WireStore, host: str = PLASMO) -> FactStore:
@@ -150,7 +49,7 @@ def _whole_step_read(wire: Recorder, records: list[tuple[str, str]]) -> Exchange
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE},
-        _report(records, 117, 116),
+        report(records, 117, 116),
     )
 
 
@@ -163,7 +62,7 @@ def test_a_count_read_makes_a_count_only_leaf(tmp_path: Path, store: WireStore) 
             "searchConfig": {"parameters": SIGNALP_VALUES},
             "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
         },
-        _report([], 442, 440),
+        report([], 442, 440),
     )
     wire.cassette()
 
@@ -184,7 +83,7 @@ def test_a_whole_step_read_makes_a_leaf_with_bits(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    read = _whole_step_read(wire, _transcripts(116, 1))
+    read = _whole_step_read(wire, transcripts(116, 1))
     wire.cassette()
 
     with _facts(tmp_path, store) as facts:
@@ -208,7 +107,7 @@ def test_a_representative_read_of_a_multi_transcript_step_makes_no_bits(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE, "viewFilters": REPRESENTATIVE},
-        _report(_transcripts(116, 0), 117, 116),
+        report(transcripts(116, 0), 117, 116),
     )
     wire.cassette()
 
@@ -232,7 +131,7 @@ def test_a_representative_read_with_one_transcript_per_gene_makes_bits(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE, "viewFilters": REPRESENTATIVE},
-        _report(_transcripts(3, 0), 3, 3),
+        report(transcripts(3, 0), 3, 3),
     )
     wire.cassette()
 
@@ -251,7 +150,7 @@ def test_a_partial_step_read_makes_no_bits(tmp_path: Path, store: WireStore) -> 
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": {"pagination": {"offset": 0, "numRecords": 1}}},
-        _report(_transcripts(1, 0), 117, 116),
+        report(transcripts(1, 0), 117, 116),
     )
     wire.cassette()
 
@@ -266,12 +165,12 @@ def test_a_later_count_read_keeps_the_bits_already_read(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    _whole_step_read(wire, _transcripts(116, 1))
+    _whole_step_read(wire, transcripts(116, 1))
     wire.add(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}},
-        _report([], 117, 116),
+        report([], 117, 116),
     )
     wire.cassette()
 
@@ -286,12 +185,12 @@ def test_two_reads_that_disagree_on_a_count_are_refused(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    _whole_step_read(wire, _transcripts(116, 1))
+    _whole_step_read(wire, transcripts(116, 1))
     wire.add(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}},
-        _report([], 118, 116),
+        report([], 118, 116),
     )
     wire.cassette()
 
@@ -316,7 +215,7 @@ def test_a_read_after_a_parameter_edit_keys_the_new_values(
         "POST",
         f"{USER}/steps/9/reports/standard",
         {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}},
-        _report([], 9, 9),
+        report([], 9, 9),
     )
     wire.cassette()
 
@@ -344,7 +243,7 @@ def test_a_combined_step_read_makes_no_leaf_but_feeds_the_index(
         "POST",
         f"{USER}/steps/3/reports/standard",
         {"reportConfig": WHOLE},
-        _report(_transcripts(2, 0), 2, 2),
+        report(transcripts(2, 0), 2, 2),
     )
     wire.cassette()
 
@@ -434,7 +333,7 @@ def test_an_empty_orthologs_table_stores_no_relations(
 
 def test_another_site_is_ignored(tmp_path: Path, store: WireStore) -> None:
     wire = Recorder(store, TOXO)
-    read = _whole_step_read(wire, _transcripts(116, 1))
+    read = _whole_step_read(wire, transcripts(116, 1))
     _orthologs_read(wire, [])
     wire.cassette()
 
@@ -445,30 +344,12 @@ def test_another_site_is_ignored(tmp_path: Path, store: WireStore) -> None:
         assert facts.index.index_of("PF3D7_0000000.1") is None
 
 
-def _combine_cassette(store: WireStore, operator: str) -> Recorder:
-    wire = Recorder(store)
-    wire.searched(SIGNALP)
-    wire.searched(TM)
-    wire.step(1, SIGNALP, SIGNALP_VALUES)
-    wire.step(2, TM, TM_VALUES)
-    wire.step(
-        3,
-        BOOLEAN,
-        {
-            "bq_left_op_TranscriptRecordClasses_TranscriptRecordClass": "",
-            "bq_right_op_TranscriptRecordClasses_TranscriptRecordClass": "",
-            "bq_operator": operator,
-        },
-    )
-    return wire
-
-
 SIGNALP_LEAF = LeafNode(key=leaf_key("transcript", SIGNALP, SIGNALP_VALUES))
 TM_LEAF = LeafNode(key=leaf_key("transcript", TM, TM_VALUES))
 
 
 def test_a_strategy_tree_makes_a_combine_node(store: WireStore) -> None:
-    wire = _combine_cassette(store, "MINUS")
+    wire = combine_cassette(store, "MINUS")
     wire.add(
         "POST",
         f"{USER}/strategies",
@@ -520,7 +401,7 @@ def test_a_step_tree_write_makes_an_ortholog_node(store: WireStore) -> None:
 
 
 def test_a_combine_whose_inputs_are_never_set_is_left_out(store: WireStore) -> None:
-    wire = _combine_cassette(store, "UNION")
+    wire = combine_cassette(store, "UNION")
 
     assert recorded_trees(store, wire.cassette(), PLASMO) == {
         "1": SIGNALP_LEAF,
@@ -529,7 +410,7 @@ def test_a_combine_whose_inputs_are_never_set_is_left_out(store: WireStore) -> N
 
 
 def test_an_edited_step_and_the_tree_over_it_are_left_out(store: WireStore) -> None:
-    wire = _combine_cassette(store, "UNION")
+    wire = combine_cassette(store, "UNION")
     wire.add(
         "PATCH",
         f"{USER}/strategies/50",
@@ -553,7 +434,7 @@ def test_an_edited_step_and_the_tree_over_it_are_left_out(store: WireStore) -> N
 
 
 def test_a_step_whose_inputs_change_is_left_out(store: WireStore) -> None:
-    wire = _combine_cassette(store, "UNION")
+    wire = combine_cassette(store, "UNION")
     for primary, secondary in ((1, 2), (2, 1)):
         wire.add(
             "PUT",
@@ -594,7 +475,7 @@ def test_a_sorted_whole_read_keeps_bits_but_no_order(
                 "sorting": [{"attributeName": "gene_product", "direction": "ASC"}],
             }
         },
-        _report(_transcripts(3, 0), 3, 3),
+        report(transcripts(3, 0), 3, 3),
     )
     wire.cassette()
 
@@ -615,7 +496,7 @@ def test_a_representative_read_of_the_whole_view_makes_no_bits(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE, "viewFilters": REPRESENTATIVE},
-        _report(_transcripts(116, 1), 117, 116, view=116),
+        report(transcripts(116, 1), 117, 116, view=116),
     )
     wire.cassette()
 
@@ -691,7 +572,7 @@ def test_a_search_report_with_a_filter_is_refused(
             },
             "reportConfig": {"pagination": {"offset": 0, "numRecords": 0}},
         },
-        _report([], 442, 440),
+        report([], 442, 440),
     )
     wire.cassette()
 
@@ -737,7 +618,7 @@ def test_the_default_transcript_filter_alone_is_accepted(
         "POST",
         f"{USER}/steps/9/reports/standard",
         {"reportConfig": {"pagination": {"offset": 0, "numRecords": 0}}},
-        _report([], 9, 9),
+        report([], 9, 9),
     )
     wire.cassette()
 
@@ -749,13 +630,13 @@ def test_two_whole_reads_with_other_ids_are_refused(
     tmp_path: Path, store: WireStore
 ) -> None:
     wire = Recorder(store)
-    _whole_step_read(wire, _transcripts(116, 1))
-    other = [("PF3D7_9999999", "PF3D7_9999999.1"), *_transcripts(115, 1)]
+    _whole_step_read(wire, transcripts(116, 1))
+    other = [("PF3D7_9999999", "PF3D7_9999999.1"), *transcripts(115, 1)]
     wire.add(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE},
-        _report(other, 117, 116),
+        report(other, 117, 116),
     )
     wire.cassette()
 
@@ -772,7 +653,7 @@ def test_a_step_read_before_its_search_path_still_makes_a_leaf(
         "POST",
         f"{USER}/steps/7/reports/standard",
         {"reportConfig": WHOLE},
-        _report(_transcripts(3, 0), 3, 3),
+        report(transcripts(3, 0), 3, 3),
     )
     wire.searched(SIGNALP)
     cassette = wire.cassette()

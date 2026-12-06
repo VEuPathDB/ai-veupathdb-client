@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 from pyroaring import FrozenBitMap
 
-from veupathdb.testing.wire.bench.facts import FactStore, Leaf
+from veupathdb.testing.wire.bench.facts import FactStore, Leaf, Missing
 from veupathdb.testing.wire.bench.inventory import Shape, shape_of
 from veupathdb.testing.wire.bench.leaf_key import leaf_key
 from veupathdb.testing.wire.bench.tree import (
@@ -36,6 +37,9 @@ _ORTHOLOGS = "GenesByOrthologs"
 _ORTHOLOGS_TABLE = "Orthologs"
 _GENE = "gene"
 _SUCCESS = range(200, 300)
+_STEP_REPORT = Shape(method="POST", template="/users/{u}/steps/{id}/reports/standard")
+
+StepKind = Literal["leaf", "combine", "orthologs"]
 
 
 class _Call(BaseModel, frozen=True):
@@ -58,6 +62,13 @@ class _Seen(BaseModel, frozen=True):
     slots: dict[str, str]
 
 
+class StepReport(BaseModel, frozen=True):
+    seq: int
+    kind: StepKind | None
+    tree: Node | Missing
+    answer: ReportAnswer | Missing
+
+
 def _sha(exchange: Exchange) -> str:
     if exchange.response is None:
         message = f"{exchange.method} {exchange.path} has no recorded response"
@@ -69,9 +80,9 @@ def _response(store: WireStore, exchange: Exchange) -> bytes:
     return store.read_body(_sha(exchange))
 
 
-def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
+def _all_seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
     for exchange in cassette.exchanges:
-        if exchange.host != site_host or exchange.status not in _SUCCESS:
+        if exchange.host != site_host:
             continue
         shape = shape_of(exchange.method, exchange.path)
         names = shape.template.strip("/").split("/")
@@ -82,6 +93,12 @@ def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
             if name.startswith("{")
         }
         yield _Seen(exchange=exchange, shape=shape, slots=slots)
+
+
+def _seen(cassette: Cassette, site_host: str) -> Iterator[_Seen]:
+    for one in _all_seen(cassette, site_host):
+        if one.exchange.status in _SUCCESS:
+            yield one
 
 
 def _record_types(seen: list[_Seen]) -> dict[str, str]:
@@ -151,15 +168,15 @@ class _Steps:
 
     def call(self, step: int) -> _Call | None:
         spec = self._specs.get(step)
-        if (
-            spec is None
-            or spec.search.startswith(_BOOLEAN)
-            or spec.search == _ORTHOLOGS
-        ):
+        if spec is None or self.kind(step) != "leaf":
             return None
+        call = self._call_of(spec)
+        return None if isinstance(call, Missing) else call
+
+    def _call_of(self, spec: _Step) -> _Call | Missing:
         record_type = self._record_types.get(spec.search)
         if record_type is None:
-            return None
+            return Missing(what=f"record type of search {spec.search}")
         return _Call(
             record_type=record_type, search=spec.search, parameters=spec.parameters
         )
@@ -167,34 +184,54 @@ class _Steps:
     def steps(self) -> list[int]:
         return list(self._specs)
 
-    def tree(self, step: int) -> Node | None:
+    def kind(self, step: int) -> StepKind | None:
         spec = self._specs.get(step)
-        if spec is None or step in self._unsettled:
+        if spec is None:
             return None
         if spec.search.startswith(_BOOLEAN):
-            return self._combine(step, spec)
+            return "combine"
         if spec.search == _ORTHOLOGS:
-            return self._orthologs(step, spec)
-        call = self.call(step)
-        return None if call is None else LeafNode(key=call.key())
+            return "orthologs"
+        return "leaf"
 
-    def _subtree(self, step: int | None) -> Node | None:
-        return None if step is None else self.tree(step)
+    def tree(self, step: int) -> Node | Missing:
+        spec = self._specs.get(step)
+        if spec is None:
+            return Missing(what=f"step {step} is not created in the cassette")
+        if step in self._unsettled:
+            return Missing(what=f"step {step} edited in the cassette")
+        match self.kind(step):
+            case "combine":
+                return self._combine(step, spec)
+            case "orthologs":
+                return self._orthologs(step, spec)
+            case _:
+                return self._leaf(spec)
 
-    def _combine(self, step: int, spec: _Step) -> Node | None:
+    def _leaf(self, spec: _Step) -> Node | Missing:
+        call = self._call_of(spec)
+        return call if isinstance(call, Missing) else LeafNode(key=call.key())
+
+    def _combine(self, step: int, spec: _Step) -> Node | Missing:
         primary, secondary = self._inputs.get(step, (None, None))
-        left = self._subtree(primary)
-        right = self._subtree(secondary)
-        if left is None or right is None:
-            return None
+        if primary is None or secondary is None:
+            return Missing(what=f"inputs of step {step} are not set")
+        left = self.tree(primary)
+        if isinstance(left, Missing):
+            return left
+        right = self.tree(secondary)
+        if isinstance(right, Missing):
+            return right
         operator = BooleanParameters.model_validate(spec.parameters).bq_operator
         return CombineNode(op=operator, left=left, right=right)
 
-    def _orthologs(self, step: int, spec: _Step) -> Node | None:
+    def _orthologs(self, step: int, spec: _Step) -> Node | Missing:
         primary, _ = self._inputs.get(step, (None, None))
-        source = self._subtree(primary)
-        if source is None:
-            return None
+        if primary is None:
+            return Missing(what=f"inputs of step {step} are not set")
+        source = self.tree(primary)
+        if isinstance(source, Missing):
+            return source
         values = OrthologParameters.model_validate(spec.parameters)
         return OrthologNode(
             input=source,
@@ -298,6 +335,31 @@ def recorded_trees(
     trees: dict[str, Node] = {}
     for step in steps.steps():
         tree = steps.tree(step)
-        if tree is not None:
+        if not isinstance(tree, Missing):
             trees[str(step)] = tree
     return trees
+
+
+def _answer(store: WireStore, exchange: Exchange) -> ReportAnswer | Missing:
+    if exchange.status not in _SUCCESS:
+        return Missing(what=f"report answered status {exchange.status}")
+    return ReportAnswer.model_validate_json(_response(store, exchange))
+
+
+def recorded_reports(
+    store: WireStore, cassette: Cassette, site_host: str
+) -> list[StepReport]:
+    seen = list(_seen(cassette, site_host))
+    steps = _Steps(store, seen)
+    for one in seen:
+        steps.see(one)
+    return [
+        StepReport(
+            seq=one.exchange.seq,
+            kind=steps.kind(int(one.slots["{id}"])),
+            tree=steps.tree(int(one.slots["{id}"])),
+            answer=_answer(store, one.exchange),
+        )
+        for one in _all_seen(cassette, site_host)
+        if one.shape == _STEP_REPORT
+    ]

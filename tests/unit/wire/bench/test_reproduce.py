@@ -1,0 +1,320 @@
+from pathlib import Path
+
+import pytest
+from tests.unit.wire.bench._wire import (
+    PLASMO,
+    SERVICE,
+    SIGNALP,
+    SIGNALP_VALUES,
+    TM,
+    TM_VALUES,
+    USER,
+    WHOLE,
+    Recorder,
+    combine_cassette,
+    report,
+    transcripts,
+)
+
+from veupathdb.testing.wire import WireStore
+from veupathdb.testing.wire.bench.facts import FactStore
+from veupathdb.testing.wire.bench.from_recordings import facts_from_wire
+from veupathdb.testing.wire.bench.leaf_key import leaf_key
+from veupathdb.testing.wire.bench.reproduce import Verdict, reproduce, summary
+
+CASSETTE = "t/one"
+COUNT_ONLY = {"pagination": {"offset": 0, "numRecords": 0}}
+LEFT = transcripts(4, 1)
+RIGHT = [("PF3D7_0000000", "PF3D7_0000000.2")] + [
+    (f"PF3D7_{i:07d}", f"PF3D7_{i:07d}.1") for i in range(2, 6)
+]
+BOTH = [
+    ("PF3D7_0000002", "PF3D7_0000002.1"),
+    ("PF3D7_0000003", "PF3D7_0000003.1"),
+    ("PF3D7_0000000", "PF3D7_0000000.2"),
+]
+TREE = {
+    "name": "s",
+    "isPublic": False,
+    "isSaved": False,
+    "stepTree": {
+        "stepId": 3,
+        "primaryInput": {"stepId": 1},
+        "secondaryInput": {"stepId": 2},
+    },
+}
+ORTHOLOGS = {
+    "organism": '["Plasmodium vivax P01"]',
+    "isSyntenic": "no",
+    "gene_result": "",
+}
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> WireStore:
+    return WireStore(tmp_path / "wire")
+
+
+def _verdicts(tmp_path: Path, store: WireStore) -> list[Verdict]:
+    out = tmp_path / "facts.sqlite"
+    facts_from_wire(store, PLASMO, out)
+    with FactStore.open(out) as facts:
+        return reproduce(store, PLASMO, facts)
+
+
+def _read(
+    wire: Recorder,
+    step: int,
+    records: list[tuple[str, str]],
+    total: int,
+    display: int,
+    config: object = WHOLE,
+) -> None:
+    wire.add(
+        "POST",
+        f"{USER}/steps/{step}/reports/standard",
+        {"reportConfig": config},
+        report(records, total, display),
+    )
+
+
+def _intersect(store: WireStore, right: object = WHOLE) -> Recorder:
+    wire = combine_cassette(store, "INTERSECT")
+    wire.add("POST", f"{USER}/strategies", TREE, {"id": 50})
+    _read(wire, 1, LEFT, 5, 4)
+    if right == WHOLE:
+        _read(wire, 2, RIGHT, 5, 5)
+    else:
+        _read(wire, 2, [], 5, 5, right)
+    return wire
+
+
+def _verdict(
+    seq: int, kind: str, outcome: str, detail: str, cassette: str = CASSETTE
+) -> Verdict:
+    return Verdict.model_validate(
+        {
+            "cassette": cassette,
+            "seq": seq,
+            "kind": kind,
+            "outcome": outcome,
+            "detail": detail,
+        }
+    )
+
+
+def test_a_combine_of_two_whole_leaves_reproduces(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _intersect(store)
+    _read(wire, 3, BOTH, 3, 3)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store) == [
+        _verdict(6, "leaf_count", "equal", "transcripts 5, genes 4"),
+        _verdict(7, "leaf_count", "equal", "transcripts 5, genes 5"),
+        _verdict(8, "step_count", "equal", "transcripts 3, genes 3"),
+        _verdict(8, "step_ids", "equal", "3 transcripts"),
+    ]
+
+
+def test_a_combine_over_a_count_only_leaf_is_outside(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _intersect(store, COUNT_ONLY)
+    _read(wire, 3, BOTH, 3, 3)
+    wire.cassette()
+
+    tm = leaf_key("transcript", TM, TM_VALUES)
+    assert _verdicts(tmp_path, store)[2:] == [
+        _verdict(8, "step_count", "outside", f"bits of leaf {tm}"),
+        _verdict(8, "step_ids", "outside", f"bits of leaf {tm}"),
+    ]
+
+
+def test_a_wrong_recorded_count_differs(tmp_path: Path, store: WireStore) -> None:
+    wire = _intersect(store)
+    _read(wire, 3, BOTH, 4, 3)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[2:] == [
+        _verdict(
+            8,
+            "step_count",
+            "differs",
+            "recorded transcripts 4, genes 3; evaluated transcripts 3, genes 3",
+        )
+    ]
+
+
+def test_a_whole_read_with_other_ids_differs(tmp_path: Path, store: WireStore) -> None:
+    wire = _intersect(store)
+    _read(wire, 3, [*BOTH[:2], ("PF3D7_0000000", "PF3D7_0000000.1")], 3, 3)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[2:] == [
+        _verdict(8, "step_count", "equal", "transcripts 3, genes 3"),
+        _verdict(
+            8,
+            "step_ids",
+            "differs",
+            "1 recorded transcripts not evaluated, 1 evaluated transcripts not recorded",
+        ),
+    ]
+
+
+def test_a_partial_read_of_a_combine_gets_a_count_verdict_only(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _intersect(store)
+    _read(wire, 3, BOTH[:1], 3, 3)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[2:] == [
+        _verdict(8, "step_count", "equal", "transcripts 3, genes 3")
+    ]
+
+
+def test_a_report_on_an_edited_step_is_outside(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _intersect(store)
+    wire.add(
+        "PUT",
+        f"{USER}/steps/2/search-config",
+        {"parameters": {**TM_VALUES, "min_tm": "1"}},
+        status=204,
+    )
+    _read(wire, 2, [], 4, 4, COUNT_ONLY)
+    _read(wire, 3, [], 2, 2, COUNT_ONLY)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[1:] == [
+        _verdict(7, "leaf_count", "outside", "step 2 edited in the cassette"),
+        _verdict(9, "leaf_count", "outside", "step 2 edited in the cassette"),
+        _verdict(10, "step_count", "outside", "step 2 edited in the cassette"),
+    ]
+
+
+def test_a_report_on_a_step_not_created_in_the_cassette_is_outside(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = Recorder(store)
+    _read(wire, 4, [], 7, 7, COUNT_ONLY)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store) == [
+        _verdict(0, "step_count", "outside", "step 4 is not created in the cassette")
+    ]
+
+
+def test_a_combine_whose_inputs_are_never_set_is_outside(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = combine_cassette(store, "UNION")
+    _read(wire, 3, [], 7, 7, COUNT_ONLY)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store) == [
+        _verdict(5, "step_count", "outside", "inputs of step 3 are not set")
+    ]
+
+
+VIVAX = [("PVP01_0000000", "PVP01_0000000.1")]
+
+
+def _orthologs(store: WireStore) -> Recorder:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    wire.step(4, "GenesByOrthologs", ORTHOLOGS)
+    wire.add(
+        "PUT",
+        f"{USER}/strategies/50/step-tree",
+        {"stepTree": {"stepId": 4, "primaryInput": {"stepId": 1}}},
+        status=204,
+    )
+    _read(wire, 1, transcripts(1, 0), 1, 1)
+    wire.add(
+        "POST",
+        f"{SERVICE}/record-types/gene/records",
+        {"primaryKey": [], "tables": ["Orthologs"]},
+        {
+            "id": [{"name": "source_id", "value": "PF3D7_0000000"}],
+            "tables": {
+                "Orthologs": [
+                    {
+                        "ortho_gene_source_id": "PVP01_0000000",
+                        "organism": "Plasmodium vivax P01",
+                        "is_syntenic": "yes",
+                    }
+                ]
+            },
+        },
+    )
+    return wire
+
+
+def test_an_orthologs_step_is_outside_without_a_universe(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _orthologs(store)
+    _read(wire, 4, VIVAX, 1, 1)
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store)[1:] == [
+        _verdict(6, "orthologs", "outside", "record universe of Plasmodium vivax P01"),
+        _verdict(6, "step_ids", "outside", "record universe of Plasmodium vivax P01"),
+    ]
+
+
+def test_an_orthologs_step_reproduces_over_a_read_universe(
+    tmp_path: Path, store: WireStore
+) -> None:
+    wire = _orthologs(store)
+    _read(wire, 4, VIVAX, 1, 1)
+    wire.cassette()
+    out = tmp_path / "facts.sqlite"
+    facts_from_wire(store, PLASMO, out)
+
+    with FactStore.open(out) as facts:
+        facts.put_universe("Plasmodium vivax P01")
+        assert reproduce(store, PLASMO, facts)[1:] == [
+            _verdict(6, "orthologs", "equal", "transcripts 1, genes 1"),
+            _verdict(6, "step_ids", "equal", "1 transcripts"),
+        ]
+
+
+def test_a_failed_report_is_outside(tmp_path: Path, store: WireStore) -> None:
+    wire = Recorder(store)
+    wire.searched(SIGNALP)
+    wire.step(1, SIGNALP, SIGNALP_VALUES)
+    wire.add(
+        "POST",
+        f"{USER}/steps/1/reports/standard",
+        {"reportConfig": COUNT_ONLY},
+        {"status": "server_error"},
+        status=500,
+    )
+    wire.cassette()
+
+    assert _verdicts(tmp_path, store) == [
+        _verdict(2, "leaf_count", "outside", "report answered status 500")
+    ]
+
+
+def test_the_summary_counts_outcomes_and_groups_outside_reasons() -> None:
+    verdicts = [
+        _verdict(1, "leaf_count", "equal", "transcripts 1, genes 1"),
+        _verdict(2, "step_count", "outside", "step 2 edited in the cassette"),
+        _verdict(3, "step_count", "outside", "step 2 edited in the cassette"),
+        _verdict(4, "orthologs", "outside", "record universe of P"),
+    ]
+
+    assert summary(verdicts) == [
+        "leaf_count equal 1",
+        "orthologs outside 1",
+        "step_count outside 2",
+        "outside 2 step 2 edited in the cassette",
+        "outside 1 record universe of P",
+    ]
