@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 from veupathdb.domain.parameters import (
     PHYLETIC_EXPRESSION_PARAM,
+    PHYLETIC_LIST_PARAMS,
     FilterValue,
     HeldValue,
     InputDatasetValue,
@@ -364,3 +365,19 @@ def test_a_number_that_is_not_finite_is_refused(wire: str) -> None:
 @pytest.mark.parametrize(("left", "right"), [(" a", "a"), ("a ", "a"), ("A", "a")])
 def test_a_string_is_its_text_as_written(left: str, right: str) -> None:
     assert StringValue(value=left) != StringValue(value=right)
+
+
+@pytest.mark.parametrize("param", sorted(PHYLETIC_LIST_PARAMS))
+def test_a_phyletic_species_list_ignores_comma_spacing_case_and_order(
+    param: str,
+) -> None:
+    compact = StringValue(value="pfac,pfad,pfag")
+    spaced = StringValue(value="pfac, pfad, pfag")
+    reordered = StringValue(value="PFAG, pfac, pfad,")
+    subset = StringValue(value="pfac, pfad")
+
+    assert same_param_value(param, "string", compact, spaced)
+    assert same_param_value(param, "string", spaced, compact)
+    assert same_param_value(param, "string", compact, reordered)
+    assert not same_param_value(param, "string", compact, subset)
+    assert not same_param_value("other_csv_param", "string", compact, spaced)
