@@ -1529,7 +1529,7 @@ wheels = [
 
 [[package]]
 name = "veupathdb-py"
-version = "0.9.0b36"
+version = "0.9.0b37"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
