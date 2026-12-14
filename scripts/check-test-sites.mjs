@@ -22,6 +22,7 @@ export const SITE_DOMAINS = [
   "piroplasmadb",
   "tritrypdb",
   "trichdb",
+  "helminthdb",
   "fungidb",
   "vectorbase",
   "hostdb",

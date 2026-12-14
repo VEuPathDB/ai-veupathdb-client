@@ -20,6 +20,7 @@ QA_SITES = {
     ),
     "tritrypdb": ("https://qa.tritrypdb.org/tritrypdb.qa/service", "TriTrypDB"),
     "trichdb": ("https://qa.trichdb.org/trichdb.qa/service", "TrichDB"),
+    "helminthdb": ("https://qa.helminthdb.org/helminthdb.qa/service", "HelminthDB"),
     "fungidb": ("https://qa.fungidb.org/fungidb.qa/service", "FungiDB"),
     "hostdb": ("https://qa.hostdb.org/hostdb.qa/service", "HostDB"),
     "vectorbase": ("https://qa.vectorbase.org/vectorbase.qa/service", "VectorBase"),

@@ -69,6 +69,13 @@ sites:
     project_id: TrichDB
     is_portal: false
 
+  helminthdb:
+    name: HelminthDB
+    display_name: HelminthDB (Helminths)
+    base_url: https://qa.helminthdb.org/helminthdb.qa/service
+    project_id: HelminthDB
+    is_portal: false
+
   fungidb:
     name: FungiDB
     display_name: FungiDB (Fungi)
