@@ -732,9 +732,9 @@ class EdaStrataValue(EdaVariableSpec):
 
 
 class EdaSampleSizeAxis(EdaVariableSpec):
-    """The x-axis values a sample-size row counts, one per entry of ``size``."""
+    """The x-axis value(s) a sample-size row counts: a list, or a scalar on a scatterplot."""
 
-    value: list[str]
+    value: str | list[str]
 
 
 class EdaSampleSize(EdaModel):

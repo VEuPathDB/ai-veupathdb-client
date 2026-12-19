@@ -13,6 +13,7 @@ from veupathdb.eda.models import (
     EdaDifferentialExpressionConfig,
     EdaDimensionalityReductionConfig,
     EdaMosaicCounts,
+    EdaScatterplotResponse,
     EdaScatterplotSeries,
 )
 from veupathdb.json_types import JSONObject
@@ -174,3 +175,30 @@ def test_a_configuration_without_a_comparator_is_the_pca_member() -> None:
 
     assert isinstance(parsed, EdaDimensionalityReductionConfig)
     assert parsed.data_format == "normalizedValues"
+
+
+def test_a_scatterplot_sample_size_accepts_a_scalar_x_value() -> None:
+    parsed = EdaScatterplotResponse.model_validate(
+        {
+            "scatterplot": {"data": [], "config": _CONFIG},
+            "sampleSizeTable": [
+                {
+                    "xVariableDetails": {
+                        "entityId": "ENT_8151325d",
+                        "variableId": "PC1",
+                        "value": "-115.069308099201",
+                    },
+                    "overlayVariableDetails": {
+                        "entityId": "ENT_8151325d",
+                        "variableId": "VAR_stage",
+                        "value": "ring",
+                    },
+                    "size": [1],
+                }
+            ],
+        }
+    )
+
+    axis = parsed.sample_size_table[0].x_variable_details
+    assert axis is not None
+    assert axis.value == "-115.069308099201"
