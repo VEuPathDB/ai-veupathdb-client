@@ -115,6 +115,7 @@ _BUILT_VOLCANO_WIRE: JSONObject = {
             "effectSizeThreshold": 2.0,
             "significanceThreshold": 0.01,
             "effectDirection": "upAndDown",
+            "useAdjustedPValue": False,
         },
         "currentPlotFilters": [],
     },

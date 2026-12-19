@@ -443,6 +443,7 @@ class EdaVolcanoConfiguration(EdaStoredModel):
     effect_size_threshold: float
     significance_threshold: float
     effect_direction: Literal["upOnly", "downOnly", "upAndDown"] = "upAndDown"
+    use_adjusted_p_value: bool = False
     marker_body_opacity: float | None = None
     independent_axis_range: EdaNumberRange | None = None
     dependent_axis_range: EdaNumberRange | None = None
